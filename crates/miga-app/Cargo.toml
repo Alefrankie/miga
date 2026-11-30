@@ -1,15 +1,9 @@
-[package]
+﻿[package]
 name = "miga"
 description = "Miga: see what fills your disk and free space safely."
 edition.workspace = true
 version.workspace = true
 build = "build.rs"
-
-# Named miga-next until it replaces the legacy WPF miga.exe (phase 8); both would
-# otherwise write target/release/miga.exe.
-[[bin]]
-name = "miga-next"
-path = "src/main.rs"
 
 [lints]
 workspace = true
