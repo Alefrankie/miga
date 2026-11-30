@@ -1,0 +1,5 @@
+1 ICON "assets/miga.ico"
+STRINGTABLE
+BEGIN
+    101 "Miga"
+END
