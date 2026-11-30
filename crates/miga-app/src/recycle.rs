@@ -139,9 +139,14 @@ pub struct JobState {
 
 /// Checks and moves every item, one at a time so progress can be shown.
 pub fn run(job: &Job, items: Vec<Item>, installed: &HashMap<String, String>) {
+    // What Windows has loaded right now, not when the map was built.
+    let loaded: Vec<String> =
+        miga_platform::loaded_modules().processes.into_iter().flat_map(|p| p.modules).map(|m| m.to_string_lossy().into_owned()).collect();
     for item in items {
+        let text = item.path.to_string_lossy();
+        let in_use = loaded.iter().any(|m| miga_model::rules::same(m, &text) || starts_within(m, &text));
         // A panic inside the shell call must not leave the job unfinished.
-        let outcome = check(&item, installed).and_then(|()| {
+        let outcome = if in_use { Err("Elemento en uso o protegido.".to_string()) } else { check(&item, installed) }.and_then(|()| {
             std::panic::catch_unwind(|| trash::delete(&item.path))
                 .map_err(|_| "Windows no pudo mover el elemento.".to_string())?
                 .map_err(|e| e.to_string())

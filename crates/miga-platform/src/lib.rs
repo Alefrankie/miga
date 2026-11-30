@@ -2,6 +2,12 @@
 //!
 //! This is the only crate in the workspace that uses `unsafe`; see the `SAFETY` comments.
 
+mod shell;
+mod usage;
+
+pub use shell::{Progress, Taskbar, Thumbnail, caption, thumbnail, use_exe_icon};
+pub use usage::{Process, Usage, loaded_modules};
+
 use std::path::Path;
 
 /// Kind of drive a path lives on.
@@ -75,6 +81,16 @@ mod tests {
         assert!(is_cloud_tag(0x9000_101A));
         assert!(!is_cloud_tag(0xA000_0003), "mount point");
         assert!(!is_cloud_tag(0xA000_000C), "symlink");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn this_process_has_modules_and_a_thumbnail_exists() {
+        let usage = loaded_modules();
+        let me = usage.processes.iter().find(|p| p.pid == std::process::id()).expect("own process readable");
+        assert!(me.modules.iter().any(|m| m.to_string_lossy().to_lowercase().ends_with("kernel32.dll")));
+        let t = std::thread::spawn(|| thumbnail(&std::env::temp_dir(), 64, true)).join().unwrap().expect("folder icon");
+        assert!(t.width > 0 && t.bgra.len() == (t.width * t.height * 4) as usize);
     }
 
     #[cfg(windows)]

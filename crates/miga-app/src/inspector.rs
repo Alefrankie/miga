@@ -17,7 +17,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
     let (Some(map), Some(cur), Some(id)) = (&this.map, this.current, this.selected) else { return div().into_any_element() };
     let n = &map.nodes[id];
     let path = map.path(id);
-    let v = verdict(map, id, &this.decisions, &[]);
+    let v = verdict(map, id, &this.decisions, this.usage_owners.get(&id).map_or(&[][..], |v| v.as_slice()));
     let (fill, soft, ink) = c.state(v.state);
     let editable = this.editable();
 
@@ -56,7 +56,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
     let body = match this.tab {
         Tab::Summary => summary(this, id, cur, &path, cx),
         Tab::Preview => {
-            let preview = crate::preview::render(&path, &n.name, n.dir, c);
+            let thumb = this.thumbs.get(&id).cloned().flatten();
+            let preview = crate::preview::render(&path, &n.name, n.dir, thumb, c);
             if crate::preview::is_image(&n.name) && !n.dir {
                 let (p, name) = (path.clone(), n.name.to_string());
                 div()

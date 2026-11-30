@@ -113,7 +113,7 @@ impl Miga {
             return;
         }
         let n = &map.nodes[id];
-        let mut summary = format!("{} | {}", format::size(n.bytes), verdict(map, id, &self.decisions, &[]).title);
+        let mut summary = format!("{} | {}", format::size(n.bytes), verdict(map, id, &self.decisions, self.usage_owners.get(&id).map_or(&[][..], |v| v.as_slice())).title);
         if n.dir {
             summary.push_str("\nSe moverá la carpeta completa con todo su contenido.");
         }
@@ -164,6 +164,7 @@ impl Miga {
                 let finished = job.state.lock().unwrap().finished;
                 let _ = this.update(cx, |this, cx| {
                     let s = job.state.lock().unwrap();
+                    this.progress(miga_platform::Progress::Value(s.done as u64, job.total as u64));
                     this.status = format!("Papelera | {} de {}", s.done, job.total).into();
                     cx.notify();
                 });
@@ -181,6 +182,7 @@ impl Miga {
 
     fn recycle_finished(&mut self, cx: &mut Cx) {
         let Some(job) = self.recycle.take() else { return };
+        self.progress(miga_platform::Progress::None);
         let s = job.state.lock().unwrap();
         let moved: Vec<NodeId> = s.gone.iter().map(|(id, _)| *id).collect();
         let first_error = s.failed.first().map(|(_, e)| e.clone()).unwrap_or_default();

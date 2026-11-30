@@ -30,7 +30,15 @@ fn head(path: &str) -> Option<String> {
     Some(text.lines().take(30).collect::<Vec<_>>().join("\n"))
 }
 
-pub fn render(path: &str, name: &str, dir: bool, c: Palette) -> AnyElement {
+/// Files shown as text: known extensions and names like README.
+pub fn is_text(name: &str) -> bool {
+    let ext = miga_model::rules::extension(name);
+    let ext = if ext.is_empty() && name.starts_with('.') { name } else { ext };
+    is(ext, &TEXTS) || TEXT_NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
+/// The preview; `thumb` is Windows' thumbnail for anything that is not an image or text.
+pub fn render(path: &str, name: &str, dir: bool, thumb: Option<std::sync::Arc<gpui::RenderImage>>, c: Palette) -> AnyElement {
     // A name like ".gitignore" is its own extension.
     let ext = miga_model::rules::extension(name);
     let ext = if ext.is_empty() && name.starts_with('.') { name } else { ext };
@@ -54,6 +62,12 @@ pub fn render(path: &str, name: &str, dir: bool, c: Palette) -> AnyElement {
             .into_any_element();
     }
     let note = if dir { "Carpeta" } else { "Sin vista previa para este tipo de archivo" };
+    // Windows' thumbnail when it has one (300×220, or a 96 px icon for folders), else a glyph.
+    let picture = match thumb {
+        Some(t) if dir => img(t).size(px(96.)).object_fit(ObjectFit::Contain).into_any_element(),
+        Some(t) => img(t).w(px(300.)).h(px(220.)).object_fit(ObjectFit::Contain).into_any_element(),
+        None => icon(if dir { '\u{E8B7}' } else { '\u{E8A5}' }, 64.).into_any_element(),
+    };
     div()
         .flex()
         .flex_col()
@@ -61,7 +75,7 @@ pub fn render(path: &str, name: &str, dir: bool, c: Palette) -> AnyElement {
         .gap(px(8.))
         .py(px(16.))
         .text_color(c.muted)
-        .child(icon(if dir { '\u{E8B7}' } else { '\u{E8A5}' }, 64.))
+        .child(picture)
         .child(div().text_size(px(12.)).child(note))
         .into_any_element()
 }

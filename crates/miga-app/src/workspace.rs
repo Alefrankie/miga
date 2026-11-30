@@ -34,6 +34,16 @@ impl Miga {
 
 pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
     let map = crate::treemap::render(this, window, cx);
+    // Start loading the shell thumbnail when the preview tab shows something without one.
+    if this.tab == crate::app::Tab::Preview
+        && let (Some(map), Some(id)) = (&this.map, this.selected)
+    {
+        let n = &map.nodes[id];
+        if !crate::preview::is_image(&n.name) && !(crate::preview::is_text(&n.name) && !n.dir) {
+            let (path, dir) = (map.path(id), n.dir);
+            this.thumbnail(id, path, dir, cx);
+        }
+    }
     let at = this.clamp_inspector(this.inspector_origin());
     let inspector = crate::inspector::render(this, cx);
     let suggest = crate::suggest::render(this, cx);
@@ -86,7 +96,7 @@ fn menu(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
     let c = this.colors;
     let (id, pos) = this.menu?;
     let map = this.map.as_ref()?;
-    let v = verdict(map, id, &this.decisions, &[]);
+    let v = verdict(map, id, &this.decisions, this.usage_owners.get(&id).map_or(&[][..], |v| v.as_slice()));
     let editable = this.editable();
     let item = |key: &'static str, glyph: char, label: &'static str, enabled: bool| {
         div()

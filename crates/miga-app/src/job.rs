@@ -3,7 +3,7 @@
 //! The scanner runs on a background thread and writes live progress into [`Live`], which
 //! the UI reads on a timer. Results come back through the task's return value.
 
-use miga_model::{Context, Listing, Map};
+use miga_model::{Context, Listing, Map, NodeId};
 use miga_scan::{Cache, Groups, Progress, Sink, verify, walk};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -72,6 +72,42 @@ impl Sink for Shared {
 pub struct Scanned {
     pub map: Map,
     pub candidates: BTreeMap<u64, Vec<PathBuf>>,
+    /// Nodes Windows has in use, with the processes using them.
+    pub usage: HashMap<NodeId, Vec<String>>,
+    /// `Uso de Windows: …` for the status line.
+    pub usage_summary: String,
+}
+
+/// `readWindowsUsage`: every loaded executable or DLL marks its file and each folder above
+/// it that is on the map with `"{process} (PID {id})"`.
+pub fn usage(map: &Map) -> (HashMap<NodeId, Vec<String>>, String) {
+    let found = miga_platform::loaded_modules();
+    let mut owners: HashMap<NodeId, Vec<String>> = HashMap::new();
+    for p in &found.processes {
+        let owner = format!("{} (PID {})", p.name, p.pid);
+        for module in &p.modules {
+            let text = module.to_string_lossy();
+            let mut path = Some(text.as_ref());
+            let mut deepest = None;
+            while let Some(candidate) = path {
+                if let Some(id) = map.get(candidate) {
+                    deepest = Some(id);
+                    break;
+                }
+                path = miga_model::rules::parent(candidate);
+            }
+            let mut up = deepest;
+            while let Some(id) = up {
+                let list = owners.entry(id).or_default();
+                if list.last() != Some(&owner) && !list.contains(&owner) {
+                    list.push(owner.clone());
+                }
+                up = map.parent(id);
+            }
+        }
+    }
+    let summary = format!("Uso de Windows: {} procesos consultados, {} no accesibles", found.readable, found.unavailable);
+    (owners, summary)
 }
 
 /// Walks `root` and builds the model. Runs on a background thread.
@@ -86,7 +122,8 @@ pub fn scan(root: &Path, shared: &Shared, installed: &HashMap<String, String>, m
     let mut map = Map::from_listing(listing, &root.display().to_string(), &ctx, w.errors, w.links);
     map.propagate(&Default::default());
     let candidates = w.sizes.into_iter().filter(|(_, p)| p.len() > 1).collect();
-    Ok(Scanned { map, candidates })
+    let (usage, usage_summary) = usage(&map);
+    Ok(Scanned { map, candidates, usage, usage_summary })
 }
 
 /// Verifies duplicate candidates, for [`Map::apply_duplicates`].

@@ -100,6 +100,11 @@ impl Palette {
     }
 }
 
+/// Title bar background (Panel) and text (Ink) as 0xRRGGBB.
+pub fn caption(dark: bool) -> (u32, u32) {
+    if dark { (0x221E1C, 0xF4EFEA) } else { (0xFFFFFF, 0x222222) }
+}
+
 /// Text and display faces, with fallbacks handled by the font system.
 pub const TEXT_FONT: &str = "Segoe UI Variable Text";
 pub const DISPLAY_FONT: &str = "Segoe UI Variable Display";

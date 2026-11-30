@@ -3279,10 +3279,12 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "gpui",
+ "image",
  "imagesize 0.15.0",
  "miga-model",
  "miga-platform",
  "miga-scan",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sysinfo 0.37.2",
@@ -3303,6 +3305,7 @@ dependencies = [
 name = "miga-platform"
 version = "0.2.0"
 dependencies = [
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

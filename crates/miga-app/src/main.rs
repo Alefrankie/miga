@@ -17,6 +17,7 @@ mod store;
 mod suggest;
 mod system;
 mod theme;
+mod thumbs;
 mod tooltip;
 mod treemap;
 mod verdict;

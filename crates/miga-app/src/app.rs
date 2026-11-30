@@ -91,6 +91,12 @@ pub struct Miga {
     pub viewer: Option<crate::viewer::Viewer>,
     /// Focus of the inspector's grip, for moving it with the keyboard.
     pub grip_focus: FocusHandle,
+    /// Processes using each node in use.
+    pub usage_owners: HashMap<NodeId, Vec<String>>,
+    /// Shell thumbnails by node: `None` while loading or when Windows has none.
+    pub thumbs: HashMap<NodeId, Option<Arc<gpui::RenderImage>>>,
+    pub taskbar: Option<miga_platform::Taskbar>,
+    pub hwnd: Option<isize>,
     /// Status line after the map, without the duplicates part.
     base_status: String,
 }
@@ -101,6 +107,18 @@ impl Miga {
             .unwrap_or_else(|| matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark));
         let focus = cx.focus_handle();
         window.focus(&focus);
+        let hwnd = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            HasWindowHandle::window_handle(window).ok().and_then(|h| match h.as_raw() {
+                RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                _ => None,
+            })
+        };
+        if let Some(h) = hwnd {
+            miga_platform::use_exe_icon(h);
+            let (bg, ink) = crate::theme::caption(dark);
+            miga_platform::caption(h, dark, bg, ink);
+        }
         Miga {
             screen: Screen::Welcome,
             dark,
@@ -136,6 +154,10 @@ impl Miga {
             rescanning: None,
             viewer: None,
             grip_focus: cx.focus_handle(),
+            usage_owners: HashMap::new(),
+            thumbs: HashMap::new(),
+            taskbar: hwnd.and_then(miga_platform::Taskbar::new),
+            hwnd,
             base_status: String::new(),
         }
     }
@@ -165,6 +187,10 @@ impl Miga {
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
         self.dark = !self.dark;
         self.colors = Palette::new(self.dark);
+        if let Some(h) = self.hwnd {
+            let (bg, ink) = crate::theme::caption(self.dark);
+            miga_platform::caption(h, self.dark, bg, ink);
+        }
         if !store::save_theme(self.dark) {
             self.status = "Tema aplicado durante esta sesión.".into();
         }
@@ -224,6 +250,7 @@ impl Miga {
             self.screen = Screen::Scanning;
             self.status = format!("  Analizando {}…", root.display()).into();
         }
+        self.progress(miga_platform::Progress::Indeterminate);
         let work = cx.background_executor().spawn({
             let (shared, root) = (shared.clone(), root.clone());
             async move { job::scan(&root, &shared, &system::installed(), &system::managed_roots()) }
@@ -261,6 +288,7 @@ impl Miga {
             Ok(s) => s,
             Err(e) => {
                 self.job = None;
+                self.progress(miga_platform::Progress::None);
                 if let Some((_, summary, _)) = self.rescanning.take() {
                     self.status = format!("{summary} | No se pudo actualizar el mapa: {e}").into();
                     self.map = None;
@@ -278,10 +306,11 @@ impl Miga {
         let map = scanned.map;
         let bytes = map.root_id.map_or(0, |r| map.nodes[r].bytes);
         self.base_status = format!(
-            "  Tamaño lógico · {}     |     {} errores de lectura     |     {} enlaces omitidos",
+            "  Tamaño lógico · {}     |     {} errores de lectura     |     {} enlaces omitidos     |     {}",
             format::size(bytes),
             map.warnings,
-            map.links
+            map.links,
+            scanned.usage_summary
         );
         self.status = self.base_status.clone().into();
         let mut root = map.root_id;
@@ -316,10 +345,21 @@ impl Miga {
             let _ = std::fs::write(file, line);
         }
         self.map = Some(map);
+        self.decisions.usage = scanned.usage.keys().copied().collect();
+        self.usage_owners = scanned.usage;
+        self.thumbs.clear();
         self.restore_file_decisions();
         self.show_map(root, cx);
         self.screen = Screen::Map;
+        self.progress(miga_platform::Progress::None);
         self.find_duplicates(shared, scanned.candidates, cx);
+    }
+
+    /// Shows `p` on the taskbar button.
+    pub fn progress(&self, p: miga_platform::Progress) {
+        if let Some(t) = &self.taskbar {
+            t.set(p);
+        }
     }
 
     /// Re-applies saved file confirmations whose file is unchanged, then propagates review flags.
@@ -355,6 +395,7 @@ impl Miga {
                     .update(cx, |this, cx| {
                         let mine = this.job.as_ref().is_some_and(|j| Arc::ptr_eq(j, &watched));
                         if mine && let Some((a, b)) = watched.live.lock().unwrap().verify {
+                            this.progress(miga_platform::Progress::Value(a as u64, b as u64));
                             this.status = format!("{}     |     Buscando duplicados · {a} de {b}", this.base_status).into();
                             cx.notify();
                         }
@@ -374,6 +415,7 @@ impl Miga {
                     return;
                 }
                 this.job = None;
+                this.progress(miga_platform::Progress::None);
                 let (Some(groups), Some(map)) = (groups, this.map.as_mut()) else { return };
                 let found = map.apply_duplicates(&groups);
                 let dup = if found > 0 { format!("{} grupos de duplicados", map.groups.len()) } else { "Sin duplicados".into() };
@@ -393,6 +435,7 @@ impl Miga {
         }
         self.status = "Análisis cancelado".into();
         self.screen = if self.map.is_some() { Screen::Map } else { Screen::Welcome };
+        self.progress(miga_platform::Progress::None);
         cx.notify();
     }
 
