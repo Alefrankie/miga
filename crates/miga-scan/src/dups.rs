@@ -87,9 +87,11 @@ fn duplicate_groups(n: u64, paths: Vec<PathBuf>, cache: &Cache, errors: &AtomicU
     out
 }
 
-/// Verifies every size class in parallel and saves the cache afterwards.
+/// Verifies every size class in parallel.
 ///
 /// Returns the groups, largest size first, and the number of files that could not be read.
+/// The cache is not saved here: [`Cache::save`] checks every remembered path and can take
+/// a minute on a large cache, so callers save it after using the result.
 pub fn verify(sizes: BTreeMap<u64, Vec<PathBuf>>, cache: &Cache, sink: Option<&dyn Sink>) -> (Groups, u64) {
     let buckets: Vec<(u64, Vec<PathBuf>)> = sizes.into_iter().rev().filter(|(_, p)| p.len() > 1).collect();
     let total: usize = buckets.iter().map(|(_, p)| p.len()).sum();
@@ -110,6 +112,9 @@ pub fn verify(sizes: BTreeMap<u64, Vec<PathBuf>>, cache: &Cache, sink: Option<&d
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some((n, paths)) = buckets.get(i) else { break };
+                        if sink.is_some_and(|s| s.cancelled()) {
+                            break;
+                        }
                         let groups = duplicate_groups(*n, paths.clone(), cache, &failed);
                         results.lock().unwrap().push((i, groups));
                         done.fetch_add(paths.len(), Ordering::Relaxed);
@@ -124,7 +129,6 @@ pub fn verify(sizes: BTreeMap<u64, Vec<PathBuf>>, cache: &Cache, sink: Option<&d
             }
         }
     });
-    cache.save();
     report(total);
     let mut results = results.into_inner().unwrap();
     results.sort_unstable_by_key(|(i, _)| *i);

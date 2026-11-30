@@ -1,0 +1,113 @@
+//! Header: wordmark, breadcrumbs, folder size, legend and theme switch.
+
+use crate::{
+    app::{Cx, Miga, Screen, icon},
+    format,
+    state::State,
+    theme::DISPLAY_FONT,
+};
+use gpui::{FontWeight, IntoElement, div, prelude::*, px};
+use miga_model::rules;
+
+pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
+    let c = this.colors;
+    let mut bar = div()
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .px(px(20.))
+        .py(px(10.))
+        .bg(c.panel)
+        .border_b_1()
+        .border_color(c.line)
+        .child(div().font_family(DISPLAY_FONT).text_size(px(19.)).font_weight(FontWeight::BOLD).text_color(c.accent).child("miga"))
+        .child(crumbs(this, cx));
+    if this.screen == Screen::Map
+        && let (Some(map), Some(cur)) = (&this.map, this.current)
+    {
+        let n = &map.nodes[cur];
+        bar = bar.child(
+            div().text_color(c.muted).text_size(px(12.)).child(format!("{} · {} elementos", format::size(n.bytes), n.children.len())),
+        );
+    }
+    let legend = [State::Safe, State::Review, State::Keep].map(|s| {
+        let color = match s {
+            State::Safe => c.safe,
+            State::Review => c.review,
+            State::Keep => c.keep,
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().size(px(10.)).rounded(px(3.)).bg(color))
+            .child(div().text_color(c.muted).text_size(px(12.)).child(s.label()))
+    });
+    let (glyph, tip) = if this.dark { ('\u{E706}', "Cambiar a tema claro") } else { ('\u{E708}', "Cambiar a tema oscuro") };
+    bar.child(div().flex().gap(px(14.)).children(legend))
+        .child(
+            // Moving confirmed items arrives with the Recycle Bin phase; shown disabled meanwhile.
+            div()
+                .px(px(16.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .bg(c.accent)
+                .text_color(c.on_accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .opacity(0.45)
+                .child("Mover confirmados a la Papelera"),
+        )
+        .child(
+            div()
+                .id("theme")
+                .w(px(34.))
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c.hover))
+                .tooltip(crate::tooltip::text(tip, c))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx)))
+                .child(icon(glyph, 16.)),
+        )
+}
+
+fn crumbs(this: &Miga, cx: &mut Cx) -> impl IntoElement {
+    let c = this.colors;
+    let mut row = div().flex().flex_1().min_w_0().items_center().gap(px(2.)).overflow_hidden();
+    row = row.child(crumb("crumb-home", "Inicio", false, c, cx.listener(|this, _, _, cx| this.go_home(cx))));
+    let (Some(map), Some(cur), Screen::Map) = (&this.map, this.current, this.screen) else { return row };
+    let mut chain = vec![cur];
+    while let Some(id) = chain.last().copied() {
+        if rules::same(&map.nodes[id].path, &map.root) {
+            break;
+        }
+        match rules::parent(&map.nodes[id].path).and_then(|p| map.get(p)) {
+            Some(p) => chain.push(p),
+            None => break,
+        }
+    }
+    chain.reverse();
+    for (i, id) in chain.iter().copied().enumerate() {
+        let n = &map.nodes[id];
+        let text = if i == 0 { n.path.clone() } else { n.name.clone() };
+        row = row.child(div().text_color(c.muted).mx(px(2.)).child("›"));
+        let last = id == cur;
+        row = row.child(crumb(("crumb", id), text, last, c, cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));
+    }
+    row
+}
+
+fn crumb(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<gpui::SharedString>,
+    current: bool,
+    c: crate::theme::Palette,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let label = div().id(id).px(px(6.)).py(px(4.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(c.hover)).whitespace_nowrap();
+    let label = if current { label.text_color(c.ink).font_weight(FontWeight::SEMIBOLD) } else { label.text_color(c.muted) };
+    label.on_click(on_click).child(text.into())
+}

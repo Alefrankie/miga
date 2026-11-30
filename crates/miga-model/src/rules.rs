@@ -28,8 +28,9 @@ pub fn fold(s: &str) -> String {
     s.to_uppercase()
 }
 
-pub(crate) fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.eq_ignore_ascii_case(b) || fold(a) == fold(b)
+/// Paths equal ignoring case, like the Windows file system.
+pub fn same(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || fold(a) == fold(b)
 }
 
 /// Parent folder of a full, normalised Windows path; `None` for a drive root.

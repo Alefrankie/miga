@@ -144,6 +144,9 @@ pub fn walk(root: &Path, sink: Option<&dyn Sink>) -> io::Result<Walk> {
                 loop {
                     let (dir, mut build) = {
                         let mut q = queue.lock().unwrap();
+                        if sink.is_some_and(|s| s.cancelled()) {
+                            q.pending.clear();
+                        }
                         loop {
                             if let Some(item) = q.pending.pop() {
                                 q.active += 1;

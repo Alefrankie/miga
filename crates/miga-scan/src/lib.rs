@@ -42,6 +42,11 @@ pub trait Sink: Sync {
     fn directory(&self, _dir: &Path, _build: bool, _files: &[(u64, PathBuf)]) {}
     /// Periodic progress, about every 250 ms.
     fn progress(&self, _progress: Progress<'_>) {}
+    /// Return true to stop early. The walk then drops queued folders and the verify pass
+    /// skips the remaining size classes; results are partial and should be discarded.
+    fn cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// True for symbolic links, junctions and other reparse points, which the walk skips.

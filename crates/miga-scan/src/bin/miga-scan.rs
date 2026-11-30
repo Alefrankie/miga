@@ -77,9 +77,12 @@ fn map(root: PathBuf, candidates: Option<PathBuf>) -> io::Result<()> {
         list.flush()?;
         p.line(format_args!("S\t{}\t{}", w.errors, w.links))?;
     } else {
-        let (groups, failed) = verify(w.sizes, &Cache::load(), Some(&p));
+        let cache = Cache::load();
+        let (groups, failed) = verify(w.sizes, &cache, Some(&p));
         p.groups(&groups)?;
         p.line(format_args!("S\t{}\t{}", w.errors + failed, w.links))?;
+        p.flush()?;
+        cache.save();
     }
     p.flush()
 }
@@ -97,10 +100,13 @@ fn dups(file: PathBuf) -> io::Result<()> {
     }
     let _ = fs::remove_file(&file);
     let p = Protocol::new();
-    let (groups, failed) = verify(sizes, &Cache::load(), Some(&p));
+    let cache = Cache::load();
+    let (groups, failed) = verify(sizes, &cache, Some(&p));
     p.groups(&groups)?;
     p.line(format_args!("E\t{failed}"))?;
-    p.flush()
+    p.flush()?;
+    cache.save();
+    Ok(())
 }
 
 /// Plain text report.
@@ -120,7 +126,9 @@ fn report(root: PathBuf) -> io::Result<()> {
         );
     }
     println!("\nDuplicados fuera de esas compilaciones (comparación byte a byte):");
-    let (groups, failed) = verify(w.sizes, &Cache::load(), None);
+    let cache = Cache::load();
+    let (groups, failed) = verify(w.sizes, &cache, None);
+    cache.save();
     for (n, groups) in &groups {
         for group in groups {
             println!(
