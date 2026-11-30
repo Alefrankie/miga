@@ -5,6 +5,7 @@
 //! Windows file system and the C# version.
 #![forbid(unsafe_code)]
 
+pub mod layout;
 pub mod rules;
 mod tree;
 
