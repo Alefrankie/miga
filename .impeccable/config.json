@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "migration/infographic_template.html"
+        ],
+        "createdAt": "2026-11-30T18:36:00.736Z",
+        "reason": "vendored unmodified from google/skills migrate-to-rust; third-party report template, not Miga UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "migration/infographic_template.html"
+        ],
+        "createdAt": "2026-11-30T18:36:00.975Z",
+        "reason": "vendored unmodified from google/skills migrate-to-rust; third-party report template, not Miga UI"
+      }
+    ]
+  }
+}
