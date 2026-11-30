@@ -1,0 +1,181 @@
+//! Fingerprints remembered between runs in `%LOCALAPPDATA%\Miga\huellas.tsv`.
+
+use std::{
+    collections::HashMap,
+    env,
+    fs::{self, File},
+    hash::Hasher,
+    io::{self, BufRead, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::UNIX_EPOCH,
+};
+
+/// Bytes hashed by the cheap first pass.
+pub(crate) const HEAD: u64 = 16 * 1024;
+
+/// Fingerprints of one file, valid while its size and modification time are unchanged.
+#[derive(Clone, Debug)]
+struct Prints {
+    size: u64,
+    modified: u128,
+    head: Option<u64>,
+    full: Option<u64>,
+    /// Group leader this file was found identical to byte by byte, with the leader's
+    /// modification time then. Any change to either file drops the match.
+    twin: Option<(u128, PathBuf)>,
+}
+
+/// Fingerprints from earlier runs, keyed by path. Lets a second analysis of the same
+/// folder skip reading files that did not change.
+pub struct Cache {
+    file: Option<PathBuf>,
+    entries: Mutex<HashMap<PathBuf, Prints>>,
+}
+
+/// Hash of the first `limit` bytes, or of the whole file when `limit` is `None`.
+fn fingerprint(path: &Path, limit: Option<u64>) -> io::Result<u64> {
+    let mut file = File::open(path)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut left = limit.unwrap_or(u64::MAX);
+    while left > 0 {
+        let want = left.min(buffer.len() as u64) as usize;
+        let read = file.read(&mut buffer[..want])?;
+        if read == 0 {
+            break;
+        }
+        hasher.write(&buffer[..read]);
+        left -= read as u64;
+    }
+    Ok(hasher.finish())
+}
+
+impl Cache {
+    /// Loads the cache from `%LOCALAPPDATA%\Miga\huellas.tsv`, or starts empty.
+    pub fn load() -> Cache {
+        Cache::at(env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Miga").join("huellas.tsv")))
+    }
+
+    /// Loads the cache from `file`; `None` keeps everything in memory only.
+    pub fn at(file: Option<PathBuf>) -> Cache {
+        let mut entries = HashMap::new();
+        if let Some(f) = file.as_ref().and_then(|f| File::open(f).ok()) {
+            for line in io::BufReader::new(f).lines().map_while(Result::ok) {
+                if let Some((path, prints)) = parse(&line) {
+                    entries.insert(path, prints);
+                }
+            }
+        }
+        Cache { file, entries: Mutex::new(entries) }
+    }
+
+    /// Head (`full == false`) or full fingerprint of `path`, which is `n` bytes long.
+    pub(crate) fn print(&self, path: &Path, n: u64, full: bool) -> io::Result<u64> {
+        let modified = fs::metadata(path)?.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let known = self.entries.lock().unwrap().get(path).cloned();
+        let mut entry = match known {
+            Some(e) if e.size == n && e.modified == modified => e,
+            _ => Prints { size: n, modified, head: None, full: None, twin: None },
+        };
+        // A file no longer than HEAD is hashed whole by the head pass.
+        let full = full && n > HEAD;
+        if let Some(v) = if full { entry.full } else { entry.head } {
+            return Ok(v);
+        }
+        let value = fingerprint(path, if full { None } else { Some(HEAD) })?;
+        if full {
+            entry.full = Some(value);
+        } else {
+            entry.head = Some(value);
+        }
+        self.entries.lock().unwrap().insert(path.to_path_buf(), entry);
+        Ok(value)
+    }
+
+    /// True when an earlier run already compared `path` with `leader` byte by byte and
+    /// neither file changed since. Both were fingerprinted in this run, so their entries
+    /// are current: a changed file has had its entry, and its twin, reset.
+    pub(crate) fn known_twin(&self, path: &Path, leader: &Path) -> bool {
+        let entries = self.entries.lock().unwrap();
+        let (Some(e), Some(l)) = (entries.get(path), entries.get(leader)) else { return false };
+        matches!(&e.twin, Some((m, p)) if p == leader && *m == l.modified)
+    }
+
+    pub(crate) fn remember_twin(&self, path: &Path, leader: &Path) {
+        let mut entries = self.entries.lock().unwrap();
+        let Some(modified) = entries.get(leader).map(|l| l.modified) else { return };
+        if let Some(e) = entries.get_mut(path) {
+            e.twin = Some((modified, leader.to_path_buf()));
+        }
+    }
+
+    /// Writes the cache back through a temporary file, dropping paths that no longer exist.
+    pub fn save(&self) {
+        let Some(file) = &self.file else { return };
+        if let Some(dir) = file.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let temporary = file.with_extension("tmp");
+        let written = (|| -> io::Result<()> {
+            let mut out = BufWriter::new(File::create(&temporary)?);
+            let hex = |v: Option<u64>| v.map_or("-".to_string(), |v| format!("{v:x}"));
+            for (path, e) in self.entries.lock().unwrap().iter() {
+                if path.exists() {
+                    let (tm, tp) = e
+                        .twin
+                        .as_ref()
+                        .map_or(("-".to_string(), String::new()), |(m, p)| (m.to_string(), p.display().to_string()));
+                    writeln!(out, "{}\t{}\t{}\t{}\t{tm}\t{tp}\t{}", e.size, e.modified, hex(e.head), hex(e.full), path.display())?;
+                }
+            }
+            out.flush()
+        })();
+        if written.is_ok() {
+            let _ = fs::rename(&temporary, file);
+        }
+    }
+}
+
+/// One cache line. Older files have 5 columns; the twin columns came later.
+fn parse(line: &str) -> Option<(PathBuf, Prints)> {
+    let f: Vec<&str> = line.splitn(7, '\t').collect();
+    let (s, m, h, u, twin, p) = match f.as_slice() {
+        [s, m, h, u, tm, tp, p] => (*s, *m, *h, *u, tm.parse().ok().map(|t| (t, PathBuf::from(tp))), *p),
+        [s, m, h, u, p] => (*s, *m, *h, *u, None, *p),
+        _ => return None,
+    };
+    let (Ok(size), Ok(modified)) = (s.parse(), m.parse()) else { return None };
+    let hash = |v: &str| u64::from_str_radix(v, 16).ok();
+    Some((PathBuf::from(p), Prints { size, modified, head: hash(h), full: hash(u), twin }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_both_line_formats() {
+        let (p, e) = parse("10\t5\tff\t-\tC:\\a").unwrap();
+        assert_eq!((p, e.size, e.modified, e.head, e.full), (PathBuf::from("C:\\a"), 10, 5, Some(255), None));
+        let (_, e) = parse("10\t5\t-\t1\t7\tC:\\lead\tC:\\a").unwrap();
+        assert_eq!(e.twin, Some((7, PathBuf::from("C:\\lead"))));
+        assert!(parse("bad").is_none());
+        assert!(parse("x\t5\t-\t-\tC:\\a").is_none());
+    }
+
+    #[test]
+    fn saved_cache_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("a.bin");
+        fs::write(&data, vec![7u8; 40_000]).unwrap();
+        let file = dir.path().join("c.tsv");
+        let cache = Cache::at(Some(file.clone()));
+        let head = cache.print(&data, 40_000, false).unwrap();
+        let full = cache.print(&data, 40_000, true).unwrap();
+        cache.save();
+        let again = Cache::at(Some(file));
+        assert_eq!(again.print(&data, 40_000, false).unwrap(), head);
+        assert_eq!(again.print(&data, 40_000, true).unwrap(), full);
+    }
+}

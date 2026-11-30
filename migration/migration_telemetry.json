@@ -1,0 +1,136 @@
+{
+  "project_name": "miga",
+  "legacy_language": "PowerShell/WPF + C# + Rust",
+  "user": "developer",
+  "model": null,
+  "source_url": "",
+  "scope_summary": "",
+  "started_at_epoch": 1796061374.5100646,
+  "completed_at": null,
+  "_active_bucket": null,
+  "_bucket_seconds": {
+    "discovery": 785.9874186515808,
+    "blueprint": 0.0,
+    "rewrite": 0.0,
+    "test_heal": 273.5276732444763,
+    "parity": 0.9558565616607666,
+    "pgo_bench": 0.0
+  },
+  "story": {
+    "headline": "",
+    "intro": "",
+    "ch1_narrative": "",
+    "ch2_narrative": "",
+    "ch3_narrative": "",
+    "ch4_narrative": "",
+    "ch5_narrative": ""
+  },
+  "census": {
+    "before": {
+      "scanned": false,
+      "files": 0,
+      "code_loc": 0,
+      "comment_loc": 0,
+      "comment_pct": null,
+      "max_file_loc": 0,
+      "avg_file_loc": 0,
+      "files_under_400_pct": null,
+      "doc_tests": 0,
+      "max_nesting_depth": null,
+      "avg_fn_loc": null,
+      "hazards_count": null,
+      "latent_bugs_found": 1
+    },
+    "after": {
+      "scanned": false,
+      "files": 0,
+      "code_loc": 0,
+      "comment_loc": 0,
+      "comment_pct": null,
+      "max_file_loc": 0,
+      "avg_file_loc": 0,
+      "files_under_400_pct": null,
+      "doc_tests": 0,
+      "max_nesting_depth": null,
+      "avg_fn_loc": null,
+      "unsafe_blocks": null,
+      "forbid_unsafe": false,
+      "branch_coverage_pct": null,
+      "clippy_warnings": 0
+    }
+  },
+  "opportunities": [
+    {
+      "category": "latent_bug",
+      "title": "Nondeterministic largest-files list",
+      "file": "src/main.rs",
+      "description": "walk() keeps the first equal-size file a worker reports, so the top-5 changes run to run."
+    },
+    {
+      "category": "architecture",
+      "title": "Scanner talks to UI through TSV over pipes",
+      "file": "src/main.rs",
+      "description": "Every file is formatted to text, piped to PowerShell and parsed again. In-process Sink removes both copies."
+    }
+  ],
+  "test_iterations": [
+    {
+      "iteration": 1,
+      "total": 7,
+      "passed": 7,
+      "failed": 0,
+      "coverage_pct": null,
+      "clippy_warnings": 2,
+      "failures_summary": "clippy: 2 collapsible_if",
+      "fix_applied": "let-chains in walk.rs and miga-scan.rs"
+    },
+    {
+      "iteration": 2,
+      "total": 7,
+      "passed": 7,
+      "failed": 0,
+      "coverage_pct": null,
+      "clippy_warnings": 0,
+      "failures_summary": "none",
+      "fix_applied": "none"
+    }
+  ],
+  "parity_iterations": [
+    {
+      "iteration": 1,
+      "seeds_tested": 11,
+      "seeds_passed": 10,
+      "max_abs_error": "0",
+      "divergence_cause": "seed 9 report: top-5 largest picks among equal sizes by thread arrival order; legacy vs legacy also diverges",
+      "fix_applied": "deterministic (size, path) tie-break; harness compares that section by size"
+    },
+    {
+      "iteration": 2,
+      "seeds_tested": 22,
+      "seeds_passed": 22,
+      "max_abs_error": "0",
+      "divergence_cause": "none",
+      "fix_applied": "none"
+    }
+  ],
+  "benchmarks": [
+    {
+      "stage": "legacy_baseline",
+      "label": "clonspacesniffer --map C:\\dev (warm)",
+      "wall_time_ms": 60622.0,
+      "peak_rss_mb": 172.3,
+      "speedup": 1.0,
+      "notes": ""
+    }
+  ],
+  "time_buckets": [],
+  "scorecard": [],
+  "roi": {},
+  "spotlight": {
+    "explanation": "",
+    "legacy_file": "",
+    "legacy_code": "",
+    "rust_file": "",
+    "rust_code": ""
+  }
+}

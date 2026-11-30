@@ -1,0 +1,12 @@
+[package]
+name = "miga-scan"
+description = "Disk walker and byte-verified duplicate finder behind Miga."
+edition.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
