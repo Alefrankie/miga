@@ -8,7 +8,7 @@ use crate::{
     theme::Palette,
     verdict::verdict,
 };
-use gpui::{ClickEvent, FontWeight, IntoElement, MouseButton, MouseDownEvent, div, prelude::*, px, relative};
+use gpui::{ClickEvent, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, div, point, prelude::*, px, relative};
 
 pub const WIDTH: f32 = 360.;
 
@@ -55,16 +55,36 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
 
     let body = match this.tab {
         Tab::Summary => summary(this, id, cur, &path, cx),
-        Tab::Preview => crate::preview::render(&path, &n.name, n.dir, c),
+        Tab::Preview => {
+            let preview = crate::preview::render(&path, &n.name, n.dir, c);
+            if crate::preview::is_image(&n.name) && !n.dir {
+                let (p, name) = (path.clone(), n.name.to_string());
+                div()
+                    .id("preview")
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(p.clone(), name.clone(), cx)))
+                    .child(preview)
+                    .into_any_element()
+            } else {
+                preview
+            }
+        }
         Tab::Details => div().text_size(px(13.)).line_height(px(20.)).child(v.detail.clone()).into_any_element(),
     };
 
     let safe = v.state == State::Safe;
+    let movable = editable && state::can_recycle(map, id, &this.decisions);
     let mut footer = div().flex().flex_wrap().gap(px(8.));
     if let Some(label) = v.button() {
-        let primary = !(safe && state::can_recycle(map, id, &this.decisions));
+        let primary = !(safe && movable);
         let b = button(("action", id), label, primary, c).tooltip(crate::tooltip::text(v.action.unwrap_or_default(), c));
         footer = footer.child(if editable { b.on_click(cx.listener(move |this, _, _, cx| this.confirm(id, cx))) } else { b.opacity(0.48) });
+    }
+    if movable {
+        // Primary once confirmed; before that it reads as a warning.
+        let b = button(("recycle", id), "Mover a la Papelera", safe, c);
+        let b = if safe { b } else { b.text_color(c.danger) };
+        footer = footer.child(b.on_click(cx.listener(move |this, _, _, cx| this.request_recycle(id, cx))));
     }
     if n.dir && Some(id) != this.current {
         footer = footer.child(button("enter", "Abrir carpeta", false, c).on_click(cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));
@@ -80,6 +100,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
 
     let panel = div()
         .id("inspector")
+        // Clicks on the panel must not reach the tiles underneath.
+        .occlude()
         .relative()
         .child(crate::progress::measure(this.inspector_size.clone()))
         .w(px(WIDTH))
@@ -90,7 +112,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
         .border_1()
         .border_color(c.line)
         .shadow_lg()
-        .child(grip(c, cx))
+        .child(grip(this, c, cx))
         .child(
             div()
                 .flex()
@@ -115,19 +137,42 @@ fn body_height(this: &Miga) -> gpui::Pixels {
     free.clamp(px(120.), px(300.))
 }
 
-/// Drag handle; a double click puts the inspector back in its corner.
-fn grip(c: Palette, cx: &mut Cx) -> impl IntoElement {
+/// Drag handle; arrows move the inspector 16 px, Home or a double click put it back.
+fn grip(this: &Miga, c: Palette, cx: &mut Cx) -> impl IntoElement {
     div()
         .id("grip")
+        .track_focus(&this.grip_focus)
         .h(px(22.))
         .flex()
         .items_center()
         .justify_center()
         .cursor_grab()
-        .tooltip(crate::tooltip::text("Arrastra para mover · Doble clic para restablecer", c))
+        .tooltip(crate::tooltip::text("Arrastra o usa las flechas para mover · Inicio para restablecer", c))
+        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            let step = px(16.);
+            let at = this.inspector_origin();
+            let next = match e.keystroke.key.as_str() {
+                "left" => point(at.x - step, at.y),
+                "right" => point(at.x + step, at.y),
+                "up" => point(at.x, at.y - step),
+                "down" => point(at.x, at.y + step),
+                "home" => {
+                    this.inspector_at = None;
+                    crate::store::save_inspector(None);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                _ => return,
+            };
+            this.move_inspector(next);
+            cx.stop_propagation();
+            cx.notify();
+        }))
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+            cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                window.focus(&this.grip_focus);
                 let at = this.inspector_origin();
                 this.dragging = Some(e.position - at);
                 cx.notify();

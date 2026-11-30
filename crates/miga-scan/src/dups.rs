@@ -16,6 +16,15 @@ use std::{
 /// Verified duplicate groups per file size, largest size first.
 pub type Groups = Vec<(u64, Vec<Vec<PathBuf>>)>;
 
+/// True when both files exist with the same size and byte-identical content.
+pub fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (la, lb) = (std::fs::metadata(a)?.len(), std::fs::metadata(b)?.len());
+    if la != lb {
+        return Ok(false);
+    }
+    identical(a, b, la)
+}
+
 /// True when both files hold exactly `len` identical bytes and nothing more.
 fn identical(a: &Path, b: &Path, len: u64) -> io::Result<bool> {
     let (mut a, mut b) = (File::open(a)?, File::open(b)?);

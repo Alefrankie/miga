@@ -15,6 +15,12 @@ fn is(ext: &str, list: &[&str]) -> bool {
     list.iter().any(|e| e.eq_ignore_ascii_case(ext))
 }
 
+/// Images the preview shows and the viewer can zoom (HEIC is listed but not decoded).
+pub fn is_image(name: &str) -> bool {
+    let ext = miga_model::rules::extension(name);
+    is(ext, &IMAGES) && !ext.eq_ignore_ascii_case(".heic")
+}
+
 /// First 30 lines of the first 16 KiB, read without locking the file for others.
 fn head(path: &str) -> Option<String> {
     let mut buf = vec![0u8; 16 * 1024];
@@ -32,7 +38,7 @@ pub fn render(path: &str, name: &str, dir: bool, c: Palette) -> AnyElement {
         return div()
             .flex()
             .justify_center()
-            .child(img(PathBuf::from(path)).max_h(px(240.)).max_w_full().object_fit(ObjectFit::Contain))
+            .child(img(PathBuf::from(path)).h(px(200.)).w_full().object_fit(ObjectFit::Contain))
             .into_any_element();
     }
     if !dir && (is(ext, &TEXTS) || TEXT_NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))) && let Some(text) = head(path) {

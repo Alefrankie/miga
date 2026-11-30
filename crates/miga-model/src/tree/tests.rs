@@ -91,6 +91,25 @@ fn sizes_add_up_and_flags_follow_rules() {
 }
 
 #[test]
+fn removing_a_folder_updates_sizes_and_groups() {
+    let mut m = map(&[
+        "D\t0\tC:\\r",
+        "D\t0\tC:\\r\\d",
+        "F\t4\tC:\\r\\d\\a.bin",
+        "F\t4\tC:\\r\\b.bin",
+        "C\t4-0\tC:\\r\\d\\a.bin",
+        "C\t4-0\tC:\\r\\b.bin",
+    ]);
+    let d = m.get("C:\\r\\d").unwrap();
+    let gone = m.remove(d);
+    assert_eq!(gone.len(), 2);
+    assert_eq!(node(&m, ROOT).bytes, 4);
+    assert_eq!(m.get("C:\\r\\d"), None);
+    assert_eq!(m.groups[0], vec![m.get("C:\\r\\b.bin").unwrap()]);
+    assert_eq!(m.count_files(m.root_id.unwrap()), 1);
+}
+
+#[test]
 fn drive_root_paths() {
     let mut listing = Listing::default();
     listing.add_text("C:\\", false, vec![(1, "a".into())]);

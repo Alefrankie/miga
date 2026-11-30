@@ -4,16 +4,21 @@ use crate::{
     app::{Cx, Layout, Miga, icon},
     format,
     progress::measure,
+    recycle,
     state::{self, State, items, map_state},
 };
 use gpui::{
     Animation, AnimationExt, ClickEvent, FontWeight, IntoElement, MouseButton, MouseDownEvent, Window, div, ease_out_quint, prelude::*,
     px,
 };
+use crate::anim::Rect;
 use miga_model::layout::{Split, Tile};
-use std::time::Duration;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
-pub fn render(this: &mut Miga, _window: &mut Window, cx: &mut Cx) -> gpui::AnyElement {
+pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyElement {
     let c = this.colors;
     let area = div().relative().size_full().child(measure(this.map_size.clone()));
     let (Some(map), Some(cur)) = (&this.map, this.current) else { return div().into_any_element() };
@@ -33,14 +38,38 @@ pub fn render(this: &mut Miga, _window: &mut Window, cx: &mut Cx) -> gpui::AnyEl
     if let Some(Layout { split: Some(split), .. }) = &this.layout {
         split.place(0, 0, w, h, &mut tiles);
     }
+    // Where each tile is drawn: its place, or on its way there for 580 ms after a prune.
+    let now = Instant::now();
+    let pruning = this.prune_started.is_some_and(|t| now - t < Duration::from_millis(600));
+    let mut placed: Vec<(Tile, Rect, f32)> = vec![];
+    let mut seen = HashSet::new();
+    let mut busy = false;
+    if let Some(layout) = &this.layout {
+        for t in tiles.into_iter().filter(|t| t.w >= 2 && t.h >= 2) {
+            let id = layout.items[t.index];
+            let target = Rect { x: t.x as f32, y: t.y as f32, w: (t.w - 3).max(1) as f32, h: (t.h - 3).max(1) as f32 };
+            let (r, fade, moving) = this.map_tweens.step(&id, target, now);
+            seen.insert(id);
+            if pruning {
+                busy |= moving;
+                placed.push((t, r, 0.15 + 0.85 * fade));
+            } else {
+                placed.push((t, target, 1.0));
+            }
+        }
+    }
+    this.map_tweens.keep_only(&seen);
+    if busy || this.recycle.is_some() {
+        window.request_animation_frame();
+    }
     let Some(layout) = &this.layout else { return area.into_any_element() };
     let map = this.map.as_ref().unwrap();
     let d = &this.decisions;
     let editable = this.editable();
-    let blocks: Vec<_> = tiles
+    let job = this.recycle.clone();
+    let blocks: Vec<_> = placed
         .into_iter()
-        .filter(|t| t.w >= 2 && t.h >= 2)
-        .map(|t| {
+        .map(|(t, r, opacity)| {
             let id = layout.items[t.index];
             let n = &map.nodes[id];
             let st = map_state(map, id, d);
@@ -50,13 +79,15 @@ pub fn render(this: &mut Miga, _window: &mut Window, cx: &mut Cx) -> gpui::AnyEl
                 State::Keep => c.keep,
             };
             let dir = n.dir;
+            let moving = job.as_ref().and_then(|j| j.ids.iter().position(|&i| i == id).map(|index| (j, index)));
             let mut tile = div()
                 .id(("tile", id))
                 .absolute()
-                .left(px(t.x as f32))
-                .top(px(t.y as f32))
-                .w(px((t.w - 3).max(1) as f32))
-                .h(px((t.h - 3).max(1) as f32))
+                .left(px(r.x))
+                .top(px(r.y))
+                .w(px(r.w))
+                .h(px(r.h))
+                .opacity(opacity)
                 .rounded(px(2.))
                 .bg(fill)
                 .border_2()
@@ -120,6 +151,14 @@ pub fn render(this: &mut Miga, _window: &mut Window, cx: &mut Cx) -> gpui::AnyEl
                 }
                 tile = tile.child(row);
             }
+            if let Some((job, index)) = moving {
+                let gone = job.state.lock().unwrap().gone.iter().any(|(g, _)| *g == id);
+                let fraction = if gone { 1.0 } else { recycle::tile_fraction(job, index, now) };
+                tile = tile.relative().child(blocks_overlay(id, r, fraction, fill, c.surface));
+                if gone {
+                    tile = tile.opacity(0.0);
+                }
+            }
             tile
         })
         .collect();
@@ -127,4 +166,45 @@ pub fn render(this: &mut Miga, _window: &mut Window, cx: &mut Cx) -> gpui::AnyEl
     area.children(blocks)
         .with_animation(("enter", cur), Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()), |el, t| el.opacity(t))
         .into_any_element()
+}
+
+/// A tile being moved: blocks in the tile's color over the surface, switching off in a
+/// shuffled order as `fraction` grows, like a defragmenter clearing blocks. The blocks
+/// still waiting blink.
+fn blocks_overlay(id: usize, r: Rect, fraction: f32, fill: gpui::Hsla, base: gpui::Hsla) -> impl IntoElement {
+    let (w, h) = (r.w + 4.0, r.h + 4.0);
+    let pitch = (w * h / 100.0).sqrt().max(9.0);
+    let cols = (w / pitch).floor().max(1.0) as usize;
+    let rows = (h / pitch).floor().max(1.0) as usize;
+    let count = cols * rows;
+    // Deterministic shuffle per tile, so blocks do not jump between frames.
+    let mut order: Vec<usize> = (0..count).collect();
+    let mut seed = (id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    for i in (1..count).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        order.swap(i, (seed % (i as u64 + 1)) as usize);
+    }
+    let off: HashSet<usize> = order.into_iter().take((fraction * count as f32).floor() as usize).collect();
+    let cells = (0..count).filter(|i| !off.contains(i)).map(|i| {
+        let (row, col) = (i / cols, i % cols);
+        let x0 = (col as f32 * w / cols as f32).round();
+        let x1 = ((col + 1) as f32 * w / cols as f32).round();
+        let y0 = (row as f32 * h / rows as f32).round();
+        let y1 = ((row + 1) as f32 * h / rows as f32).round();
+        div().absolute().left(px(x0 + 1.)).top(px(y0 + 1.)).w(px((x1 - x0 - 2.).max(1.))).h(px((y1 - y0 - 2.).max(1.))).rounded(px(2.)).bg(fill)
+    });
+    div()
+        .absolute()
+        .left(px(-2.))
+        .top(px(-2.))
+        .w(px(w))
+        .h(px(h))
+        .bg(base)
+        .overflow_hidden()
+        .children(cells.collect::<Vec<_>>())
+        .with_animation(("blink", id), Animation::new(Duration::from_millis(840)).repeat().with_easing(gpui::pulsating_between(0.35, 1.0)), |el, t| {
+            el.opacity(t)
+        })
 }

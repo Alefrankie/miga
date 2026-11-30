@@ -77,6 +77,20 @@ pub struct Miga {
     pub suggest_page: usize,
     /// Right-click menu: node and where it opened.
     pub menu: Option<(NodeId, Point<Pixels>)>,
+    /// Recycle Bin confirmation on screen.
+    pub dialog: Option<crate::moving::Dialog>,
+    /// Move to the Recycle Bin in progress.
+    pub recycle: Option<Arc<crate::recycle::Job>>,
+    /// When the map was last pruned, so tiles glide into the freed space.
+    pub prune_started: Option<std::time::Instant>,
+    pub map_tweens: crate::anim::Tweens<NodeId>,
+    /// Silent rescan after a move: folder to return to, the move's summary, and the paths
+    /// of plain confirmations (folders, builds, caches) to carry over to the new map.
+    pub rescanning: Option<(Option<String>, String, Vec<String>)>,
+    /// Full-window image viewer.
+    pub viewer: Option<crate::viewer::Viewer>,
+    /// Focus of the inspector's grip, for moving it with the keyboard.
+    pub grip_focus: FocusHandle,
     /// Status line after the map, without the duplicates part.
     base_status: String,
 }
@@ -115,13 +129,37 @@ impl Miga {
             suggest_open: false,
             suggest_page: 0,
             menu: None,
+            dialog: None,
+            recycle: None,
+            prune_started: None,
+            map_tweens: crate::anim::Tweens::new(Duration::from_millis(580), Duration::from_millis(460)),
+            rescanning: None,
+            viewer: None,
+            grip_focus: cx.focus_handle(),
             base_status: String::new(),
         }
     }
 
     /// A map is on screen and no walk is running, so confirmations are allowed.
     pub fn editable(&self) -> bool {
-        self.map.is_some() && self.screen == Screen::Map
+        self.map.is_some() && self.screen == Screen::Map && self.recycle.is_none() && self.rescanning.is_none() && self.dialog.is_none()
+    }
+
+    /// Rescans `root` without leaving the map, then returns to `folder` (or its nearest
+    /// surviving ancestor) with `summary` in front of the status.
+    pub fn rescan(&mut self, root: PathBuf, folder: Option<String>, summary: String, cx: &mut Context<Self>) {
+        let carry = match &self.map {
+            Some(map) => self
+                .decisions
+                .confirmed
+                .iter()
+                .filter(|(_, c)| **c == crate::state::Confirm::Plain)
+                .map(|(&id, _)| map.path(id))
+                .collect(),
+            None => vec![],
+        };
+        self.rescanning = Some((folder, summary, carry));
+        self.start_scan(root, cx);
     }
 
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
@@ -176,14 +214,16 @@ impl Miga {
         let shared = Shared::new();
         self.job = Some(shared.clone());
         self.scan_root = Some(root.clone());
-        self.map = None;
-        self.decisions = Decisions::default();
-        self.layout = None;
-        self.selected = None;
-        self.current = None;
         self.menu = None;
-        self.screen = Screen::Scanning;
-        self.status = format!("  Analizando {}…", root.display()).into();
+        if self.rescanning.is_none() {
+            self.map = None;
+            self.decisions = Decisions::default();
+            self.layout = None;
+            self.selected = None;
+            self.current = None;
+            self.screen = Screen::Scanning;
+            self.status = format!("  Analizando {}…", root.display()).into();
+        }
         let work = cx.background_executor().spawn({
             let (shared, root) = (shared.clone(), root.clone());
             async move { job::scan(&root, &shared, &system::installed(), &system::managed_roots()) }
@@ -221,6 +261,13 @@ impl Miga {
             Ok(s) => s,
             Err(e) => {
                 self.job = None;
+                if let Some((_, summary, _)) = self.rescanning.take() {
+                    self.status = format!("{summary} | No se pudo actualizar el mapa: {e}").into();
+                    self.map = None;
+                    self.screen = Screen::Welcome;
+                    cx.notify();
+                    return;
+                }
                 let cancelled = shared.cancel.load(Ordering::Relaxed);
                 self.status = if cancelled { "Análisis cancelado".into() } else { format!("Error de análisis | {e}").into() };
                 self.screen = if self.map.is_some() { Screen::Map } else { Screen::Welcome };
@@ -237,8 +284,32 @@ impl Miga {
             map.links
         );
         self.status = self.base_status.clone().into();
-        self.recents = store::remember(&map.root, bytes);
-        let root = map.root_id;
+        let mut root = map.root_id;
+        if let Some((folder, summary, carry)) = self.rescanning.take() {
+            // After a move: keep the confirmations that still apply and return to the folder.
+            self.status = format!("{summary} | {}", self.base_status.trim()).into();
+            if let Some(path) = folder {
+                let mut p = Some(path.as_str());
+                while let Some(candidate) = p {
+                    if let Some(id) = map.get(candidate) {
+                        root = Some(id);
+                        break;
+                    }
+                    p = miga_model::rules::parent(candidate);
+                }
+            }
+            self.decisions = Decisions::default();
+            for path in carry {
+                if let Some(id) = map.get(&path) {
+                    self.decisions.confirmed.insert(id, crate::state::Confirm::Plain);
+                }
+            }
+            self.current = None;
+            self.layout = None;
+            self.prune_started = Some(std::time::Instant::now());
+        } else {
+            self.recents = store::remember(&map.root, bytes);
+        }
         // `MIGA_BENCH=<file>`: record how long the walk and model took, for benchmarks.
         if let Some(file) = std::env::var_os("MIGA_BENCH") {
             let line = format!("map_ms={} nodes={}\n", shared.started.elapsed().as_millis(), map.nodes.len());
@@ -247,6 +318,7 @@ impl Miga {
         self.map = Some(map);
         self.restore_file_decisions();
         self.show_map(root, cx);
+        self.screen = Screen::Map;
         self.find_duplicates(shared, scanned.candidates, cx);
     }
 
@@ -364,11 +436,25 @@ impl Render for Miga {
             Screen::Scanning => crate::progress::render(self, window, cx).into_any_element(),
             Screen::Map => crate::workspace::render(self, window, cx).into_any_element(),
         };
+        let header = crate::header::render(self, cx).into_any_element();
+        let viewer = crate::viewer::render(self, cx);
         div()
+            .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let key = e.keystroke.key.as_str();
                 if this.screen != Screen::Map {
+                    return;
+                }
+                if this.viewer.is_some() {
+                    this.viewer_key(key, cx);
+                    return;
+                }
+                if this.dialog.is_some() {
+                    // Cancelar is the default button, so Enter cancels too.
+                    if matches!(key, "escape" | "enter") {
+                        this.close_dialog(cx);
+                    }
                     return;
                 }
                 match key {
@@ -395,7 +481,7 @@ impl Render for Miga {
             .text_color(c.ink)
             .font_family(TEXT_FONT)
             .text_size(px(13.))
-            .child(crate::header::render(self, cx))
+            .child(header)
             .child(div().flex_1().min_h_0().child(body))
             .child(
                 div()
@@ -411,6 +497,7 @@ impl Render for Miga {
                     .child(div().flex_1().min_w_0().truncate().child(self.status.clone()))
                     .child("Papelera de Windows"),
             )
+            .children(viewer)
     }
 }
 

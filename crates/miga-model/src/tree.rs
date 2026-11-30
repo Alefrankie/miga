@@ -172,6 +172,36 @@ impl Map {
         }
     }
 
+    /// Detaches `id` and everything inside it after it left the disk: its size comes off
+    /// every ancestor and its files leave their duplicate groups. Returns the detached ids.
+    /// Detached nodes stay in [`Map::nodes`] but nothing reachable refers to them.
+    pub fn remove(&mut self, id: NodeId) -> Vec<NodeId> {
+        let Some(parent) = self.parent(id) else { return vec![] };
+        let bytes = self.nodes[id].bytes;
+        let mut up = Some(parent);
+        while let Some(a) = up {
+            self.nodes[a].bytes -= bytes;
+            up = self.parent(a);
+        }
+        let key = name_key(parent as u32, &self.nodes[id].name);
+        if self.index.get(&key) == Some(&(id as u32)) {
+            self.index.remove(&key);
+        }
+        self.nodes[parent].children.retain(|&c| c as usize != id);
+        let mut gone = vec![];
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            gone.push(n);
+            stack.extend(self.kids(n));
+        }
+        let set: HashSet<NodeId> = gone.iter().copied().collect();
+        for g in &mut self.groups {
+            g.retain(|m| !set.contains(m));
+        }
+        self.nodes[id].parent = None;
+        gone
+    }
+
     /// Number of files inside `id`, or 1 for a file.
     pub fn count_files(&self, id: NodeId) -> u64 {
         let mut count = 0;

@@ -20,7 +20,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
     let c = this.colors;
     let (Some(map), Some(cur)) = (&this.map, this.current) else { return div().into_any_element() };
     let all = this.suggestions();
-    let strip = div().flex().flex_col().gap(px(10.)).px(px(16.)).py(px(12.)).min_h(px(56.)).rounded(px(16.)).bg(c.panel).border_1().border_color(c.line).shadow_lg();
+    let strip = div().occlude().flex().flex_col().gap(px(10.)).px(px(16.)).py(px(12.)).min_h(px(56.)).rounded(px(16.)).bg(c.panel).border_1().border_color(c.line).shadow_lg();
     if all.is_empty() {
         return strip
             .justify_center()

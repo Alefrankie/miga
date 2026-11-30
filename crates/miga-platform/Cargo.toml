@@ -1,0 +1,17 @@
+[package]
+name = "miga-platform"
+description = "The few Windows calls Miga needs that have no safe Rust API."
+edition.workspace = true
+version.workspace = true
+
+# The one crate allowed to use `unsafe`: every block calls a documented Win32 function
+# with buffers it owns, and is wrapped in a safe function.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }

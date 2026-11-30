@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "miga"
 description = "Miga: see what fills your disk and free space safely."
 edition.workspace = true
@@ -12,11 +12,14 @@ workspace = true
 gpui = "=0.2.2"
 miga-scan = { path = "../miga-scan" }
 miga-model = { path = "../miga-model" }
+miga-platform = { path = "../miga-platform" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 dirs = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = { version = "0.37", default-features = false, features = ["disk"] }
+trash = "5"
+imagesize = "0.15.0"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

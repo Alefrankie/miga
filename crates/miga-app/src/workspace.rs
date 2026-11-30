@@ -15,6 +15,12 @@ impl Miga {
         self.inspector_at.unwrap_or_else(|| point(self.ws_bounds.get().size.width - px(WIDTH + 40.), px(28.)))
     }
 
+    /// Moves the inspector, kept inside the workspace, and remembers the place.
+    pub fn move_inspector(&mut self, at: Point<Pixels>) {
+        self.inspector_at = Some(self.clamp_inspector(at));
+        crate::store::save_inspector(self.inspector_at.map(|p| (f32::from(p.x), f32::from(p.y))));
+    }
+
     /// Keeps the inspector inside the workspace, 8 px from the edges and clear of the
     /// suggestions strip (96 px at the bottom).
     fn clamp_inspector(&self, at: Point<Pixels>) -> Point<Pixels> {
@@ -32,6 +38,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
     let inspector = crate::inspector::render(this, cx);
     let suggest = crate::suggest::render(this, cx);
     let menu = menu(this, cx);
+    let dialog = crate::moving::render_dialog(this, cx);
     div()
         .relative()
         .size_full()
@@ -56,6 +63,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
         .child(div().absolute().left(at.x).top(at.y).child(inspector))
         .child(div().absolute().left(px(20.)).right(px(20.)).bottom(px(16.)).child(suggest))
         .children(menu)
+        .children(dialog)
 }
 
 /// Records the workspace's bounds (origin included) and redraws when they change.
@@ -98,6 +106,7 @@ fn menu(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
     let origin = this.ws_bounds.get().origin;
     let mut list = div()
         .id("menu")
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .absolute()
         .left(pos.x - origin.x)
@@ -106,9 +115,9 @@ fn menu(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
     if let Some(label) = v.button() {
         list = list.child(item("menu-confirm", '\u{E73E}', label, editable).on_click(cx.listener(move |this, _, _, cx| this.confirm(id, cx))));
     }
-    // Moving to the Recycle Bin arrives with its own phase; shown disabled until then.
-    let can = state::can_recycle(map, id, &this.decisions);
-    list = list.child(item("menu-recycle", '\u{E74D}', "Mover a la Papelera", false).when(can, |d| d.opacity(0.5)));
+    let can = editable && state::can_recycle(map, id, &this.decisions);
+    let recycle = item("menu-recycle", '\u{E74D}', "Mover a la Papelera", can);
+    list = list.child(if can { recycle.on_click(cx.listener(move |this, _, _, cx| this.request_recycle(id, cx))) } else { recycle });
     // A full-size layer behind the menu closes it on any click outside.
     Some(
         div()

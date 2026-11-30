@@ -43,19 +43,30 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
             .child(div().text_color(c.muted).text_size(px(12.)).child(s.label()))
     });
     let (glyph, tip) = if this.dark { ('\u{E706}', "Cambiar a tema claro") } else { ('\u{E708}', "Cambiar a tema oscuro") };
+    let (ids, bytes) = this.bulk_selection();
+    let enabled = this.editable() && !ids.is_empty();
+    let label = match ids.len() {
+        0 => "Mover confirmados a la Papelera".to_string(),
+        1 => format!("Mover 1 confirmado · {}", format::size(bytes)),
+        n => format!("Mover {n} confirmados · {}", format::size(bytes)),
+    };
+    let bulk = div()
+        .id("bulk-recycle")
+        .px(px(16.))
+        .py(px(8.))
+        .rounded(px(10.))
+        .bg(c.accent)
+        .text_color(c.on_accent)
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(label);
+    let bulk = if enabled {
+        bulk.cursor_pointer().hover(|s| s.opacity(0.9)).on_click(cx.listener(|this, _, _, cx| this.request_bulk(cx)))
+    } else {
+        bulk.opacity(0.45)
+    };
     bar.child(div().flex().gap(px(14.)).children(legend))
-        .child(
-            // Moving confirmed items arrives with the Recycle Bin phase; shown disabled meanwhile.
-            div()
-                .px(px(16.))
-                .py(px(8.))
-                .rounded(px(10.))
-                .bg(c.accent)
-                .text_color(c.on_accent)
-                .font_weight(FontWeight::SEMIBOLD)
-                .opacity(0.45)
-                .child("Mover confirmados a la Papelera"),
-        )
+        .child(bulk)
         .child(
             div()
                 .id("theme")

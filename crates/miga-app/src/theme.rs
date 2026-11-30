@@ -20,7 +20,6 @@ pub struct Palette {
     pub keep: Hsla,
     pub tile_ink: Hsla,
     pub overlay_edge: Hsla,
-    #[expect(dead_code, reason = "used by the Recycle Bin dialog (phase 6)")]
     pub danger: Hsla,
     pub safe_soft: Hsla,
     pub review_soft: Hsla,

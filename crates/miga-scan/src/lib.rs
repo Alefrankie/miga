@@ -11,7 +11,7 @@ mod dups;
 mod walk;
 
 pub use cache::Cache;
-pub use dups::{Groups, verify};
+pub use dups::{Groups, same_content, verify};
 pub use walk::{Walk, walk};
 
 use std::{

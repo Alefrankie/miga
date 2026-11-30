@@ -8,8 +8,10 @@ mod format;
 mod header;
 mod inspector;
 mod job;
+mod moving;
 mod preview;
 mod progress;
+mod recycle;
 mod state;
 mod store;
 mod suggest;
@@ -18,6 +20,7 @@ mod theme;
 mod tooltip;
 mod treemap;
 mod verdict;
+mod viewer;
 mod welcome;
 mod workspace;
 
@@ -39,14 +42,27 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
-                cx.new(|cx| {
+                let view = cx.new(|cx| {
                     let mut miga = app::Miga::new(window, cx);
                     // `miga.exe <folder>` starts analysing that folder right away.
                     if let Some(folder) = std::env::args_os().nth(1) {
                         miga.scan_from_welcome(std::path::absolute(&folder).unwrap_or(folder.into()), cx);
                     }
                     miga
-                })
+                });
+                // Closing waits while items are being moved to the Recycle Bin.
+                let watched = view.clone();
+                window.on_window_should_close(cx, move |_, cx| {
+                    let busy = watched.read(cx).recycle.is_some();
+                    if busy {
+                        watched.update(cx, |m, cx| {
+                            m.status = "Espera a que termine el movimiento a la Papelera antes de cerrar.".into();
+                            cx.notify();
+                        });
+                    }
+                    !busy
+                });
+                view
             },
         )
         .unwrap();
