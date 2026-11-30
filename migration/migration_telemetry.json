@@ -150,6 +150,14 @@
       "peak_rss_mb": 172.3,
       "speedup": 1.0,
       "notes": ""
+    },
+    {
+      "stage": "safe_rust",
+      "label": "GPUI app, C:\\dev, scan start to map (median of 3)",
+      "wall_time_ms": 1863.0,
+      "peak_rss_mb": 271.0,
+      "speedup": 32.54,
+      "notes": "legacy WPF same method: 7786 ms, 770 MB tree; startup 389 vs 1826 ms"
     }
   ],
   "time_buckets": [],

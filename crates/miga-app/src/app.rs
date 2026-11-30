@@ -239,6 +239,11 @@ impl Miga {
         self.status = self.base_status.clone().into();
         self.recents = store::remember(&map.root, bytes);
         let root = map.root_id;
+        // `MIGA_BENCH=<file>`: record how long the walk and model took, for benchmarks.
+        if let Some(file) = std::env::var_os("MIGA_BENCH") {
+            let line = format!("map_ms={} nodes={}\n", shared.started.elapsed().as_millis(), map.nodes.len());
+            let _ = std::fs::write(file, line);
+        }
         self.map = Some(map);
         self.restore_file_decisions();
         self.show_map(root, cx);
