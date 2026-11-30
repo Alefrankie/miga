@@ -19,6 +19,15 @@ pub struct Palette {
     pub review: Hsla,
     pub keep: Hsla,
     pub tile_ink: Hsla,
+    pub overlay_edge: Hsla,
+    #[expect(dead_code, reason = "used by the Recycle Bin dialog (phase 6)")]
+    pub danger: Hsla,
+    pub safe_soft: Hsla,
+    pub review_soft: Hsla,
+    pub keep_soft: Hsla,
+    pub safe_ink: Hsla,
+    pub review_ink: Hsla,
+    pub keep_ink: Hsla,
 }
 
 fn c(hex: u32) -> Hsla {
@@ -43,6 +52,14 @@ impl Palette {
                 review: c(0x7A5A1E),
                 keep: c(0x3A3431),
                 tile_ink: c(0xF8F5F2),
+                overlay_edge: c(0x95877D),
+                danger: c(0xFFADB3),
+                safe_soft: c(0x1E3A2B),
+                review_soft: c(0x3D2F14),
+                keep_soft: c(0x2E2826),
+                safe_ink: c(0xA6E3BF),
+                review_ink: c(0xF5D28E),
+                keep_ink: c(0xD6CCC4),
             }
         } else {
             Palette {
@@ -60,7 +77,26 @@ impl Palette {
                 review: c(0xF2C46D),
                 keep: c(0xE2DCD5),
                 tile_ink: c(0x222222),
+                overlay_edge: c(0x847971),
+                danger: c(0xB42A35),
+                safe_soft: c(0xE3F3EA),
+                review_soft: c(0xFCEFD3),
+                keep_soft: c(0xF1EDE8),
+                safe_ink: c(0x1F5C3A),
+                review_ink: c(0x6B4A0E),
+                keep_ink: c(0x4A4440),
             }
+        }
+    }
+}
+
+impl Palette {
+    /// Fill, soft background and ink of a map state.
+    pub fn state(&self, s: crate::state::State) -> (Hsla, Hsla, Hsla) {
+        match s {
+            crate::state::State::Safe => (self.safe, self.safe_soft, self.safe_ink),
+            crate::state::State::Review => (self.review, self.review_soft, self.review_ink),
+            crate::state::State::Keep => (self.keep, self.keep_soft, self.keep_ink),
         }
     }
 }

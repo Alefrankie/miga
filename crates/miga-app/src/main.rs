@@ -1,23 +1,34 @@
 //! Miga: see what fills your disk and free space safely.
 #![windows_subsystem = "windows"]
 
+mod actions;
 mod anim;
 mod app;
 mod format;
 mod header;
+mod inspector;
 mod job;
+mod preview;
 mod progress;
 mod state;
 mod store;
+mod suggest;
 mod system;
 mod theme;
 mod tooltip;
 mod treemap;
+mod verdict;
 mod welcome;
+mod workspace;
 
 use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 
 fn main() {
+    // The app has no console, so panics go to %LOCALAPPDATA%\Miga\errores.log.
+    std::panic::set_hook(Box::new(|info| {
+        let trace = std::backtrace::Backtrace::force_capture();
+        store::log_error(&format!("{info}\n{trace}"));
+    }));
     Application::new().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1140.), px(740.)), cx);
         cx.open_window(

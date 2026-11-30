@@ -11,7 +11,8 @@ use std::{f32::consts::TAU, path::PathBuf};
 pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     let c = this.colors;
     let mut left = div().flex().flex_col().flex_1().min_w_0().gap(px(12.));
-    if let (Some(map), None) = (&this.map, &this.job)
+    if let Some(map) = &this.map
+        && this.screen != crate::app::Screen::Scanning
         && let Some(cur) = this.current
     {
         let n = &map.nodes[cur];

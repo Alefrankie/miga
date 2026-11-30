@@ -7,7 +7,6 @@ use crate::{
     theme::DISPLAY_FONT,
 };
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
-use miga_model::rules;
 
 pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     let c = this.colors;
@@ -80,19 +79,12 @@ fn crumbs(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     row = row.child(crumb("crumb-home", "Inicio", false, c, cx.listener(|this, _, _, cx| this.go_home(cx))));
     let (Some(map), Some(cur), Screen::Map) = (&this.map, this.current, this.screen) else { return row };
     let mut chain = vec![cur];
-    while let Some(id) = chain.last().copied() {
-        if rules::same(&map.nodes[id].path, &map.root) {
-            break;
-        }
-        match rules::parent(&map.nodes[id].path).and_then(|p| map.get(p)) {
-            Some(p) => chain.push(p),
-            None => break,
-        }
+    while let Some(p) = chain.last().and_then(|&id| map.parent(id)) {
+        chain.push(p);
     }
     chain.reverse();
     for (i, id) in chain.iter().copied().enumerate() {
-        let n = &map.nodes[id];
-        let text = if i == 0 { n.path.clone() } else { n.name.clone() };
+        let text = if i == 0 { map.root.clone() } else { map.nodes[id].name.to_string() };
         row = row.child(div().text_color(c.muted).mx(px(2.)).child("›"));
         let last = id == cur;
         row = row.child(crumb(("crumb", id), text, last, c, cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));

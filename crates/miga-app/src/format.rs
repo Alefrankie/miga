@@ -58,6 +58,13 @@ pub fn when(at: DateTime<Local>, now: DateTime<Local>) -> String {
     }
 }
 
+/// `d MMM yyyy, HH:mm` in local time, es-ES month names.
+pub fn date(t: std::time::SystemTime) -> String {
+    let at: DateTime<Local> = t.into();
+    let month = MONTHS[at.format("%m").to_string().parse::<usize>().unwrap_or(1) - 1];
+    format!("{} {month} {}", at.format("%-d"), at.format("%Y, %H:%M"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

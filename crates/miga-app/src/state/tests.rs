@@ -1,0 +1,73 @@
+use super::*;
+use miga_model::{Context, Listing};
+use std::path::PathBuf;
+
+/// Root `C:\r` with a folder, a library, a duplicate pair and a verified copy.
+fn sample() -> Map {
+    let mut l = Listing::default();
+    l.add_text("C:\\r", false, vec![(5, "x.dll".into()), (4, "a.txt".into()), (4, "a - Copy.txt".into()), (9, "b.bin".into()), (9, "bb.bin".into())]);
+    l.add_text("C:\\r\\d", false, vec![(3, "y.bin".into())]);
+    let mut m = Map::from_listing(l, "C:\\r", &Context::default(), 0, 0);
+    m.apply_duplicates(&[
+        (9, vec![vec![PathBuf::from("C:\\r\\b.bin"), PathBuf::from("C:\\r\\bb.bin")]]),
+        (4, vec![vec![PathBuf::from("C:\\r\\a.txt"), PathBuf::from("C:\\r\\a - Copy.txt")]]),
+    ]);
+    m.propagate(&Default::default());
+    m
+}
+
+fn id(m: &Map, p: &str) -> NodeId {
+    m.get(p).unwrap()
+}
+
+#[test]
+fn states_follow_the_rules() {
+    let m = sample();
+    let d = Decisions::default();
+    assert_eq!(map_state(&m, id(&m, "C:\\r\\d"), &d), State::Keep);
+    assert_eq!(map_state(&m, id(&m, "C:\\r\\x.dll"), &d), State::Review);
+    assert_eq!(map_state(&m, id(&m, "C:\\r\\a.txt"), &d), State::Keep, "kept original");
+    assert_eq!(map_state(&m, id(&m, "C:\\r\\a - Copy.txt"), &d), State::Review);
+    assert_eq!(map_state(&m, id(&m, "C:\\r\\b.bin"), &d), State::Review);
+}
+
+#[test]
+fn duplicate_flow_keep_then_confirm() {
+    let m = sample();
+    let mut d = Decisions::default();
+    let (b, bb) = (id(&m, "C:\\r\\b.bin"), id(&m, "C:\\r\\bb.bin"));
+    assert!(!quick_confirm(&m, bb, &d), "nothing kept yet");
+    assert_eq!(keeper(&m, m.nodes[b].group.unwrap(), &d), Some(b), "shortest name");
+    assert!(bulk_confirmable(&m, bb, &d) && !bulk_confirmable(&m, b, &d));
+    toggle(&m, b, &mut d, || None).unwrap();
+    assert_eq!(map_state(&m, b, &d), State::Keep);
+    toggle(&m, bb, &mut d, || None).unwrap();
+    assert_eq!(map_state(&m, bb, &d), State::Safe);
+    toggle(&m, b, &mut d, || None).unwrap();
+    assert_eq!(map_state(&m, bb, &d), State::Review, "un-keeping clears the group's confirmations");
+}
+
+#[test]
+fn files_need_a_stamp() {
+    let m = sample();
+    let mut d = Decisions::default();
+    let y = id(&m, "C:\\r\\d\\y.bin");
+    assert_eq!(toggle(&m, y, &mut d, || None).err(), Some("El archivo cambió. Vuelve a analizar la carpeta."));
+    let Ok(Toggled::File { path, stamp: Some(_) }) = toggle(&m, y, &mut d, || Some("3:1:2".into())) else { panic!() };
+    assert_eq!(path, "C:\\r\\d\\y.bin");
+    assert_eq!(map_state(&m, y, &d), State::Safe);
+    assert!(matches!(toggle(&m, y, &mut d, || Some("3:1:2".into())), Ok(Toggled::File { stamp: None, .. })));
+}
+
+#[test]
+fn folders_and_root() {
+    let m = sample();
+    let mut d = Decisions::default();
+    let dir = id(&m, "C:\\r\\d");
+    assert_eq!(quick_tip(&m, dir, &d), "Confirmo que puedo eliminar toda la carpeta");
+    toggle(&m, dir, &mut d, || None).unwrap();
+    assert_eq!(map_state(&m, dir, &d), State::Safe);
+    assert!(can_recycle(&m, dir, &d));
+    let root = m.root_id.unwrap();
+    assert!(!can_recycle(&m, root, &d) && !quick_confirm(&m, root, &d));
+}

@@ -1,0 +1,127 @@
+//! The map screen: map, floating inspector, suggestions strip and right-click menu.
+
+use crate::{
+    app::{Cx, Miga, icon},
+    inspector::WIDTH,
+    state,
+    verdict::verdict,
+};
+use gpui::{Bounds, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, point, prelude::*, px};
+use std::{cell::Cell, rc::Rc};
+
+impl Miga {
+    /// Top-left of the inspector inside the workspace.
+    pub fn inspector_origin(&self) -> Point<Pixels> {
+        self.inspector_at.unwrap_or_else(|| point(self.ws_bounds.get().size.width - px(WIDTH + 40.), px(28.)))
+    }
+
+    /// Keeps the inspector inside the workspace, 8 px from the edges and clear of the
+    /// suggestions strip (96 px at the bottom).
+    fn clamp_inspector(&self, at: Point<Pixels>) -> Point<Pixels> {
+        let ws = self.ws_bounds.get().size;
+        let panel = self.inspector_size.get();
+        let max_x = (ws.width - px(WIDTH + 8.)).max(px(8.));
+        let max_y = (ws.height - panel.height - px(96.)).max(px(8.));
+        point(at.x.clamp(px(8.), max_x), at.y.clamp(px(8.), max_y))
+    }
+}
+
+pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+    let map = crate::treemap::render(this, window, cx);
+    let at = this.clamp_inspector(this.inspector_origin());
+    let inspector = crate::inspector::render(this, cx);
+    let suggest = crate::suggest::render(this, cx);
+    let menu = menu(this, cx);
+    div()
+        .relative()
+        .size_full()
+        .child(measure_bounds(this.ws_bounds.clone()))
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+            if let Some(offset) = this.dragging {
+                // Positions here are window coordinates; the workspace starts below the header.
+                this.inspector_at = Some(this.clamp_inspector(e.position - offset));
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                if this.dragging.take().is_some() {
+                    crate::store::save_inspector(this.inspector_at.map(|p| (f32::from(p.x), f32::from(p.y))));
+                    cx.notify();
+                }
+            }),
+        )
+        .child(div().absolute().left(px(20.)).right(px(20.)).top(px(16.)).bottom(px(84.)).child(map))
+        .child(div().absolute().left(at.x).top(at.y).child(inspector))
+        .child(div().absolute().left(px(20.)).right(px(20.)).bottom(px(16.)).child(suggest))
+        .children(menu)
+}
+
+/// Records the workspace's bounds (origin included) and redraws when they change.
+fn measure_bounds(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            if cell.get() != bounds {
+                cell.set(bounds);
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// Right-click menu on a tile: confirm or remove the confirmation, and move to the bin.
+fn menu(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
+    let c = this.colors;
+    let (id, pos) = this.menu?;
+    let map = this.map.as_ref()?;
+    let v = verdict(map, id, &this.decisions, &[]);
+    let editable = this.editable();
+    let item = |key: &'static str, glyph: char, label: &'static str, enabled: bool| {
+        div()
+            .id(key)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(px(4.))
+            .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(c.hover)))
+            .when(!enabled, |d| d.opacity(0.5))
+            .child(icon(glyph, 14.))
+            .child(label)
+    };
+    // The click position is in window coordinates; the menu lives in the workspace.
+    let origin = this.ws_bounds.get().origin;
+    let mut list = div()
+        .id("menu")
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .absolute()
+        .left(pos.x - origin.x)
+        .top(pos.y - origin.y)
+        .min_w(px(210.)).p(px(5.)).rounded(px(8.)).bg(c.panel).border_2().border_color(c.overlay_edge).shadow_lg();
+    if let Some(label) = v.button() {
+        list = list.child(item("menu-confirm", '\u{E73E}', label, editable).on_click(cx.listener(move |this, _, _, cx| this.confirm(id, cx))));
+    }
+    // Moving to the Recycle Bin arrives with its own phase; shown disabled until then.
+    let can = state::can_recycle(map, id, &this.decisions);
+    list = list.child(item("menu-recycle", '\u{E74D}', "Mover a la Papelera", false).when(can, |d| d.opacity(0.5)));
+    // A full-size layer behind the menu closes it on any click outside.
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }),
+            )
+            .child(list)
+            .into_any_element(),
+    )
+}

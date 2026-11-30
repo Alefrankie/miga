@@ -3,11 +3,10 @@
 //! The scanner runs on a background thread and writes live progress into [`Live`], which
 //! the UI reads on a timer. Results come back through the task's return value.
 
-use miga_model::Map;
-use miga_scan::{Cache, Progress, Sink, verify, walk};
+use miga_model::{Context, Listing, Map};
+use miga_scan::{Cache, Groups, Progress, Sink, verify, walk};
 use std::{
     collections::{BTreeMap, HashMap},
-    fmt::Write as _,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -36,23 +35,18 @@ pub struct Shared {
     pub live: Mutex<Live>,
     pub cancel: AtomicBool,
     pub started: Instant,
-    text: Mutex<String>,
+    listing: Mutex<Listing>,
 }
 
 impl Shared {
     pub fn new() -> Arc<Shared> {
-        Arc::new(Shared { live: Mutex::default(), cancel: AtomicBool::new(false), started: Instant::now(), text: Mutex::default() })
+        Arc::new(Shared { live: Mutex::default(), cancel: AtomicBool::new(false), started: Instant::now(), listing: Mutex::default() })
     }
 }
 
 impl Sink for Shared {
     fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)]) {
-        let mut lines = String::new();
-        let _ = writeln!(lines, "D\t{}\t{}", u8::from(build), dir.display());
-        for (len, p) in files {
-            let _ = writeln!(lines, "F\t{len}\t{}", p.display());
-        }
-        self.text.lock().unwrap().push_str(&lines);
+        self.listing.lock().unwrap().add(dir, build, files);
     }
 
     fn progress(&self, p: Progress<'_>) {
@@ -87,16 +81,16 @@ pub fn scan(root: &Path, shared: &Shared, installed: &HashMap<String, String>, m
         return Err("Análisis cancelado".into());
     }
     shared.live.lock().unwrap().building = true;
-    let mut text = std::mem::take(&mut *shared.text.lock().unwrap());
-    let _ = writeln!(text, "S\t{}\t{}", w.errors, w.links);
-    let mut map = Map::build(&text, &root.display().to_string(), installed, managed);
+    let listing = std::mem::take(&mut *shared.listing.lock().unwrap());
+    let ctx = Context { installed, managed };
+    let mut map = Map::from_listing(listing, &root.display().to_string(), &ctx, w.errors, w.links);
     map.propagate(&Default::default());
     let candidates = w.sizes.into_iter().filter(|(_, p)| p.len() > 1).collect();
     Ok(Scanned { map, candidates })
 }
 
-/// Verifies duplicate candidates and returns them as `C` lines for [`Map::apply_duplicates`].
-pub fn duplicates(candidates: BTreeMap<u64, Vec<PathBuf>>, shared: &Shared) -> Option<String> {
+/// Verifies duplicate candidates, for [`Map::apply_duplicates`].
+pub fn duplicates(candidates: BTreeMap<u64, Vec<PathBuf>>, shared: &Shared) -> Option<Groups> {
     let cache = Cache::load();
     let (groups, _failed) = verify(candidates, &cache, Some(shared));
     // Saving checks every remembered path; do it off the result's path.
@@ -104,13 +98,5 @@ pub fn duplicates(candidates: BTreeMap<u64, Vec<PathBuf>>, shared: &Shared) -> O
     if shared.cancelled() {
         return None;
     }
-    let mut text = String::new();
-    for (n, groups) in groups {
-        for (id, group) in groups.iter().enumerate() {
-            for path in group {
-                let _ = writeln!(text, "C\t{n}-{id}\t{}", path.display());
-            }
-        }
-    }
-    Some(text)
+    Some(groups)
 }

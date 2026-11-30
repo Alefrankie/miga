@@ -1,0 +1,210 @@
+//! Floating inspector: verdict, tabs (Resumen, Vista previa, Detalles) and actions.
+
+use crate::{
+    app::{Cx, Miga, Tab, strong},
+    format,
+    state::{self, State, map_state},
+    system,
+    theme::Palette,
+    verdict::verdict,
+};
+use gpui::{ClickEvent, FontWeight, IntoElement, MouseButton, MouseDownEvent, div, prelude::*, px, relative};
+
+pub const WIDTH: f32 = 360.;
+
+pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
+    let c = this.colors;
+    let (Some(map), Some(cur), Some(id)) = (&this.map, this.current, this.selected) else { return div().into_any_element() };
+    let n = &map.nodes[id];
+    let path = map.path(id);
+    let v = verdict(map, id, &this.decisions, &[]);
+    let (fill, soft, ink) = c.state(v.state);
+    let editable = this.editable();
+
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .p(px(12.))
+        .rounded(px(10.))
+        .bg(soft)
+        .text_color(ink)
+        .child(div().flex().items_center().gap(px(8.)).child(div().size(px(9.)).rounded(px(3.)).bg(fill)).child(strong(v.title.clone(), 14.)))
+        .child(div().text_size(px(12.)).child(v.reason()));
+
+    let tabs = div().flex().gap(px(4.)).border_b_1().border_color(c.line).children(
+        [(Tab::Summary, "Resumen"), (Tab::Preview, "Vista previa"), (Tab::Details, "Detalles")].map(|(tab, label)| {
+            let on = this.tab == tab;
+            div()
+                .id(label)
+                .px(px(8.))
+                .py(px(10.))
+                .border_b_2()
+                .border_color(if on { c.accent } else { gpui::transparent_black() })
+                .text_color(if on { c.ink } else { c.muted })
+                .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .cursor_pointer()
+                .hover(|s| s.text_color(c.ink))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = tab;
+                    cx.notify();
+                }))
+                .child(label)
+        }),
+    );
+
+    let body = match this.tab {
+        Tab::Summary => summary(this, id, cur, &path, cx),
+        Tab::Preview => crate::preview::render(&path, &n.name, n.dir, c),
+        Tab::Details => div().text_size(px(13.)).line_height(px(20.)).child(v.detail.clone()).into_any_element(),
+    };
+
+    let safe = v.state == State::Safe;
+    let mut footer = div().flex().flex_wrap().gap(px(8.));
+    if let Some(label) = v.button() {
+        let primary = !(safe && state::can_recycle(map, id, &this.decisions));
+        let b = button(("action", id), label, primary, c).tooltip(crate::tooltip::text(v.action.unwrap_or_default(), c));
+        footer = footer.child(if editable { b.on_click(cx.listener(move |this, _, _, cx| this.confirm(id, cx))) } else { b.opacity(0.48) });
+    }
+    if n.dir && Some(id) != this.current {
+        footer = footer.child(button("enter", "Abrir carpeta", false, c).on_click(cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));
+    }
+    footer = footer.child(
+        button("explorer", "Mostrar en el Explorador", false, c)
+            .bg(gpui::transparent_black())
+            .border_color(gpui::transparent_black())
+            .text_color(c.muted)
+            .on_click(cx.listener(move |this, _, _, cx| this.show_in_explorer(id, cx))),
+    );
+    let hint = v.hint().or_else(|| (v.action.is_none() && !n.dir).then(|| "Miga no propone quitar este elemento.".to_string()));
+
+    let panel = div()
+        .id("inspector")
+        .relative()
+        .child(crate::progress::measure(this.inspector_size.clone()))
+        .w(px(WIDTH))
+        .flex()
+        .flex_col()
+        .rounded(px(16.))
+        .bg(c.panel)
+        .border_1()
+        .border_color(c.line)
+        .shadow_lg()
+        .child(grip(c, cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .px(px(18.))
+                .pb(px(16.))
+                .child(div().flex().justify_between().gap(px(8.)).child(strong(n.name.to_string(), 16.).flex_1().min_w_0().truncate()).child(div().text_color(c.muted).child(format::size(n.bytes))))
+                .child(card)
+                .child(tabs)
+                .child(div().id("inspector-body").max_h(body_height(this)).overflow_y_scroll().child(body))
+                .child(footer)
+                .when_some(hint, |d, h| d.child(div().text_size(px(12.)).text_color(c.muted).child(h))),
+        );
+    panel.into_any_element()
+}
+
+/// Up to 300 px, less when the window is too low for the whole panel above the
+/// suggestions strip. 390 px is everything in the panel except the tab body.
+fn body_height(this: &Miga) -> gpui::Pixels {
+    let free = this.ws_bounds.get().size.height - px(96. + 16. + 390.);
+    free.clamp(px(120.), px(300.))
+}
+
+/// Drag handle; a double click puts the inspector back in its corner.
+fn grip(c: Palette, cx: &mut Cx) -> impl IntoElement {
+    div()
+        .id("grip")
+        .h(px(22.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_grab()
+        .tooltip(crate::tooltip::text("Arrastra para mover · Doble clic para restablecer", c))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                let at = this.inspector_origin();
+                this.dragging = Some(e.position - at);
+                cx.notify();
+            }),
+        )
+        .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+            if e.click_count() == 2 {
+                this.inspector_at = None;
+                crate::store::save_inspector(None);
+                cx.notify();
+            }
+        }))
+        .child(div().w(px(36.)).h(px(4.)).rounded(px(2.)).bg(c.line))
+}
+
+fn summary(this: &Miga, id: usize, cur: usize, path: &str, cx: &mut Cx) -> gpui::AnyElement {
+    let c = this.colors;
+    let map = this.map.as_ref().unwrap();
+    let n = &map.nodes[id];
+    let share = if id == cur { 1.0 } else { n.bytes as f32 / map.nodes[cur].bytes.max(1) as f32 };
+    let amount = if id == cur {
+        format!("{} · {}", format::size(n.bytes), if n.dir { "Carpeta" } else { "Archivo" })
+    } else {
+        format!("{} · {} % de {}", format::size(n.bytes), (share * 100.0).round(), map.nodes[cur].name)
+    };
+    let meta = std::fs::metadata(path).ok();
+    let mut facts = vec![("Tipo", system::friendly_type(&n.name, n.dir))];
+    if let Some(m) = &meta {
+        if let Ok(t) = m.modified() {
+            facts.push(("Modificado", format::date(t)));
+        }
+        if let Ok(t) = m.created() {
+            facts.push(("Creado", format::date(t)));
+        }
+    }
+    if n.dir {
+        facts.push(("Archivos", format::count(map.count_files(id))));
+    }
+    let mut out = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(div().h(px(5.)).rounded(px(3.)).bg(c.line).child(div().h_full().rounded(px(3.)).bg(c.ink).w(relative(share.max(0.006)))))
+        .child(div().text_size(px(13.)).child(amount))
+        .child(div().flex().flex_col().gap(px(4.)).children(facts.into_iter().map(|(k, v)| {
+            div().flex().gap(px(10.)).text_size(px(12.)).child(div().w(px(80.)).text_color(c.muted).child(k)).child(div().flex_1().child(v))
+        })));
+    if n.dir && id != cur {
+        let top: Vec<usize> = state::items(map, id).into_iter().take(3).collect();
+        if !top.is_empty() {
+            out = out.child(strong("Lo más grande dentro", 13.)).children(top.into_iter().map(|k| {
+                let (fill, _, _) = c.state(map_state(map, k, &this.decisions));
+                div()
+                    .id(("inside", k))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(6.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.reveal(k, cx)))
+                    .child(div().size(px(9.)).rounded(px(3.)).bg(fill))
+                    .child(div().flex_1().min_w_0().truncate().child(map.nodes[k].name.to_string()))
+                    .child(div().text_size(px(12.)).text_color(c.muted).child(format::size(map.nodes[k].bytes)))
+            }));
+        }
+    }
+    out.child(div().text_size(px(12.)).text_color(c.muted).child(path.to_string())).into_any_element()
+}
+
+pub fn button(id: impl Into<gpui::ElementId>, text: &'static str, primary: bool, c: Palette) -> gpui::Stateful<gpui::Div> {
+    let b = div().id(id).px(px(14.)).py(px(8.)).rounded(px(8.)).border_2().cursor_pointer().whitespace_nowrap().child(text);
+    if primary {
+        b.bg(c.accent).border_color(c.accent).text_color(c.on_accent).font_weight(FontWeight::SEMIBOLD).hover(|s| s.opacity(0.9))
+    } else {
+        b.bg(c.panel).border_color(c.line).hover(|s| s.bg(c.hover))
+    }
+}

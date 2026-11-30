@@ -135,6 +135,33 @@ pub fn installed() -> HashMap<String, String> {
     HashMap::new()
 }
 
+/// `friendlyType`: the file type Windows shows, like `"Documento de texto (.txt)"`.
+pub fn friendly_type(name: &str, dir: bool) -> String {
+    if dir {
+        return "Carpeta".into();
+    }
+    let ext = miga_model::rules::extension(name);
+    if ext.is_empty() {
+        return "Archivo".into();
+    }
+    #[cfg(windows)]
+    {
+        use winreg::{RegKey, enums::HKEY_CLASSES_ROOT};
+        let root = RegKey::predef(HKEY_CLASSES_ROOT);
+        let label = root
+            .open_subkey(ext)
+            .and_then(|k| k.get_value::<String, _>(""))
+            .and_then(|prog| root.open_subkey(prog))
+            .and_then(|k| k.get_value::<String, _>(""))
+            .ok()
+            .filter(|l| !l.is_empty());
+        if let Some(label) = label {
+            return format!("{label} ({ext})");
+        }
+    }
+    format!("Archivo {}", ext.trim_start_matches('.').to_uppercase())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

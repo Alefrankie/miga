@@ -3249,6 +3249,7 @@ dependencies = [
 name = "miga-model"
 version = "0.2.0"
 dependencies = [
+ "miga-scan",
  "proptest",
  "regex",
 ]

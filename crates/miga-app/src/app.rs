@@ -9,17 +9,31 @@ use crate::{
     theme::{ICON_FONT, Palette, TEXT_FONT},
 };
 use gpui::{
-    Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, PathPromptOptions, Pixels, SharedString, Size, Window,
-    div, prelude::*, px,
+    Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, PathPromptOptions, Pixels, Point, SharedString, Size, Window, div,
+    prelude::*, px,
 };
 use miga_model::{Map, NodeId, layout::Split};
-use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Welcome,
     Scanning,
     Map,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Summary,
+    Preview,
+    Details,
 }
 
 /// Cached split tree of the folder on screen, so tiles stay put across redraws.
@@ -43,22 +57,34 @@ pub struct Miga {
     pub scan_root: Option<PathBuf>,
     pub map: Option<Map>,
     pub decisions: Decisions,
+    /// Confirmed files across scans: path → stamp (`installers.json`).
+    pub file_decisions: HashMap<String, String>,
     pub current: Option<NodeId>,
     pub selected: Option<NodeId>,
     pub layout: Option<Layout>,
     /// Size of the map area, measured during paint.
     pub map_size: Rc<Cell<Size<Pixels>>>,
     pub live_size: Rc<Cell<Size<Pixels>>>,
+    /// Bounds of the map screen in window coordinates.
+    pub ws_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
+    pub inspector_size: Rc<Cell<Size<Pixels>>>,
     pub live_tweens: crate::anim::Tweens<String>,
+    pub tab: Tab,
+    /// Inspector offset from its default corner, when the user moved it.
+    pub inspector_at: Option<Point<Pixels>>,
+    pub dragging: Option<Point<Pixels>>,
+    pub suggest_open: bool,
+    pub suggest_page: usize,
+    /// Right-click menu: node and where it opened.
+    pub menu: Option<(NodeId, Point<Pixels>)>,
     /// Status line after the map, without the duplicates part.
     base_status: String,
 }
 
 impl Miga {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Miga {
-        let dark = store::theme().unwrap_or_else(|| {
-            matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark)
-        });
+        let dark = store::theme()
+            .unwrap_or_else(|| matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark));
         let focus = cx.focus_handle();
         window.focus(&focus);
         Miga {
@@ -74,14 +100,28 @@ impl Miga {
             scan_root: None,
             map: None,
             decisions: Decisions::default(),
+            file_decisions: store::file_decisions(),
             current: None,
             selected: None,
             layout: None,
             map_size: Rc::default(),
             live_size: Rc::default(),
+            ws_bounds: Rc::default(),
+            inspector_size: Rc::default(),
             live_tweens: crate::anim::Tweens::new(Duration::from_millis(420), Duration::from_millis(300)),
+            tab: Tab::Summary,
+            inspector_at: store::inspector().map(|(l, t)| gpui::point(px(l), px(t))),
+            dragging: None,
+            suggest_open: false,
+            suggest_page: 0,
+            menu: None,
             base_status: String::new(),
         }
+    }
+
+    /// A map is on screen and no walk is running, so confirmations are allowed.
+    pub fn editable(&self) -> bool {
+        self.map.is_some() && self.screen == Screen::Map
     }
 
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
@@ -114,11 +154,11 @@ impl Miga {
     /// `scanFolderFromWelcome`: reopen the map when the folder is already analysed.
     pub fn scan_from_welcome(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if let (Some(map), Some(root)) = (&self.map, &self.scan_root)
-            && self.job.is_none()
+            && self.screen != Screen::Scanning
             && path.as_os_str().eq_ignore_ascii_case(root.as_os_str())
         {
-            let root_id = map.get(&map.root);
-            self.show_map(self.current.or(root_id), cx);
+            let folder = self.current.or(map.root_id);
+            self.show_map(folder, cx);
             return;
         }
         if !path.is_dir() {
@@ -131,14 +171,17 @@ impl Miga {
 
     pub fn start_scan(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if let Some(old) = self.job.take() {
-            old.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            old.cancel.store(true, Ordering::Relaxed);
         }
         let shared = Shared::new();
         self.job = Some(shared.clone());
         self.scan_root = Some(root.clone());
         self.map = None;
+        self.decisions = Decisions::default();
         self.layout = None;
         self.selected = None;
+        self.current = None;
+        self.menu = None;
         self.screen = Screen::Scanning;
         self.status = format!("  Analizando {}…", root.display()).into();
         let work = cx.background_executor().spawn({
@@ -178,7 +221,7 @@ impl Miga {
             Ok(s) => s,
             Err(e) => {
                 self.job = None;
-                let cancelled = shared.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                let cancelled = shared.cancel.load(Ordering::Relaxed);
                 self.status = if cancelled { "Análisis cancelado".into() } else { format!("Error de análisis | {e}").into() };
                 self.screen = if self.map.is_some() { Screen::Map } else { Screen::Welcome };
                 cx.notify();
@@ -186,8 +229,7 @@ impl Miga {
             }
         };
         let map = scanned.map;
-        let root = map.get(&map.root);
-        let bytes = root.map_or(0, |r| map.nodes[r].bytes);
+        let bytes = map.root_id.map_or(0, |r| map.nodes[r].bytes);
         self.base_status = format!(
             "  Tamaño lógico · {}     |     {} errores de lectura     |     {} enlaces omitidos",
             format::size(bytes),
@@ -196,13 +238,30 @@ impl Miga {
         );
         self.status = self.base_status.clone().into();
         self.recents = store::remember(&map.root, bytes);
+        let root = map.root_id;
         self.map = Some(map);
+        self.restore_file_decisions();
         self.show_map(root, cx);
         self.find_duplicates(shared, scanned.candidates, cx);
     }
 
+    /// Re-applies saved file confirmations whose file is unchanged, then propagates review flags.
+    pub fn restore_file_decisions(&mut self) {
+        let Some(map) = &mut self.map else { return };
+        self.decisions.safe_files.clear();
+        for (path, saved) in &self.file_decisions {
+            if let Some(id) = map.get(path)
+                && !map.nodes[id].dir
+                && store::file_stamp(path, map.nodes[id].bytes).as_ref() == Some(saved)
+            {
+                self.decisions.safe_files.insert(id);
+            }
+        }
+        map.propagate(&self.decisions.safe_files);
+    }
+
     /// Second step: verify duplicates while the map is already on screen.
-    fn find_duplicates(&mut self, shared: Arc<Shared>, candidates: std::collections::BTreeMap<u64, Vec<PathBuf>>, cx: &mut Context<Self>) {
+    fn find_duplicates(&mut self, shared: Arc<Shared>, candidates: BTreeMap<u64, Vec<PathBuf>>, cx: &mut Context<Self>) {
         if candidates.is_empty() {
             self.job = None;
             return;
@@ -232,19 +291,18 @@ impl Miga {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let text = work.await;
+            let groups = work.await;
             let _ = this.update(cx, |this, cx| {
                 if !this.job.as_ref().is_some_and(|j| Arc::ptr_eq(j, &shared)) {
                     return;
                 }
                 this.job = None;
-                let (Some(text), Some(map)) = (text, this.map.as_mut()) else { return };
-                let found = map.apply_duplicates(&text);
-                let groups = map.copies.len();
-                let dup = if found > 0 { format!("{groups} grupos de duplicados") } else { "Sin duplicados".into() };
+                let (Some(groups), Some(map)) = (groups, this.map.as_mut()) else { return };
+                let found = map.apply_duplicates(&groups);
+                let dup = if found > 0 { format!("{} grupos de duplicados", map.groups.len()) } else { "Sin duplicados".into() };
                 this.status = format!("{}     |     {dup}", this.base_status).into();
                 if found > 0 {
-                    map.propagate(&Default::default());
+                    map.propagate(&this.decisions.safe_files);
                 }
                 cx.notify();
             });
@@ -254,7 +312,7 @@ impl Miga {
 
     pub fn cancel_scan(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.job.take() {
-            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            job.cancel.store(true, Ordering::Relaxed);
         }
         self.status = "Análisis cancelado".into();
         self.screen = if self.map.is_some() { Screen::Map } else { Screen::Welcome };
@@ -264,12 +322,14 @@ impl Miga {
     /// Shows `folder` (or the root) on the map.
     pub fn show_map(&mut self, folder: Option<NodeId>, cx: &mut Context<Self>) {
         let Some(map) = &self.map else { return };
-        let folder = folder.or_else(|| map.get(&map.root));
+        let folder = folder.or(map.root_id);
         if self.current != folder {
             self.layout = None;
             self.selected = folder;
+            self.suggest_page = 0;
         }
         self.current = folder;
+        self.menu = None;
         self.screen = Screen::Map;
         cx.notify();
     }
@@ -277,15 +337,17 @@ impl Miga {
     /// Backspace: up one level, never above the scanned root.
     pub fn go_up(&mut self, cx: &mut Context<Self>) {
         let (Some(map), Some(current)) = (&self.map, self.current) else { return };
-        if miga_model::rules::same(&map.nodes[current].path, &map.root) {
-            return;
+        if let Some(parent) = map.parent(current) {
+            self.show_map(Some(parent), cx);
+            self.selected = Some(current);
         }
-        let parent = miga_model::rules::parent(&map.nodes[current].path).and_then(|p| map.get(p));
-        if parent.is_some() {
-            let child = self.current;
-            self.show_map(parent, cx);
-            self.selected = child;
-        }
+    }
+
+    /// Opens the parent of `id` and selects it (from "Lo más grande dentro").
+    pub fn reveal(&mut self, id: NodeId, cx: &mut Context<Self>) {
+        let parent = self.map.as_ref().and_then(|m| m.parent(id));
+        self.show_map(parent, cx);
+        self.selected = Some(id);
     }
 }
 
@@ -295,13 +357,30 @@ impl Render for Miga {
         let body = match self.screen {
             Screen::Welcome => crate::welcome::render(self, cx).into_any_element(),
             Screen::Scanning => crate::progress::render(self, window, cx).into_any_element(),
-            Screen::Map => crate::treemap::render(self, window, cx).into_any_element(),
+            Screen::Map => crate::workspace::render(self, window, cx).into_any_element(),
         };
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "backspace" && this.screen == Screen::Map {
-                    this.go_up(cx);
+                let key = e.keystroke.key.as_str();
+                if this.screen != Screen::Map {
+                    return;
+                }
+                match key {
+                    "backspace" => this.go_up(cx),
+                    "escape" => {
+                        this.menu = None;
+                        cx.notify();
+                    }
+                    "enter" => {
+                        if let (Some(map), Some(sel)) = (&this.map, this.selected)
+                            && map.nodes[sel].dir
+                            && Some(sel) != this.current
+                        {
+                            this.show_map(Some(sel), cx);
+                        }
+                    }
+                    _ => {}
                 }
             }))
             .size_full()

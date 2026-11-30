@@ -17,6 +17,16 @@ fn read(name: &str) -> Option<String> {
     fs::read_to_string(dir()?.join(name)).ok()
 }
 
+/// Appends to `errores.log` with a timestamp.
+pub fn log_error(text: &str) {
+    let Some(dir) = dir() else { return };
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(dir.join("errores.log")) {
+        use std::io::Write;
+        let _ = writeln!(f, "[{}] {text}", Local::now().to_rfc3339());
+    }
+}
+
 /// Saved theme: `Some(true)` for dark, `None` when the user never chose.
 pub fn theme() -> Option<bool> {
     match read("theme.txt")?.trim() {
@@ -29,6 +39,51 @@ pub fn theme() -> Option<bool> {
 /// Saves the theme; false when the file could not be written.
 pub fn save_theme(dark: bool) -> bool {
     write("theme.txt", if dark { "dark" } else { "light" })
+}
+
+/// Files the user confirmed: path → stamp (`installers.json`).
+pub fn file_decisions() -> std::collections::HashMap<String, String> {
+    read("installers.json").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Saves the confirmed files; false when the file could not be written.
+pub fn save_file_decisions(all: &std::collections::HashMap<String, String>) -> bool {
+    serde_json::to_string(all).is_ok_and(|t| write("installers.json", &t))
+}
+
+/// `"{len}:{creation ticks}:{write ticks}"` in .NET UTC ticks, the legacy stamp format, or
+/// `None` when `path` is not a file of `bytes` bytes any more.
+pub fn file_stamp(path: &str, bytes: u64) -> Option<String> {
+    let m = fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() == bytes)?;
+    // 100 ns ticks between 0001-01-01 and 1970-01-01.
+    const EPOCH: i128 = 621_355_968_000_000_000;
+    let ticks = |t: std::io::Result<std::time::SystemTime>| -> Option<i128> {
+        let t = t.ok()?;
+        Some(match t.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => EPOCH + (d.as_nanos() / 100) as i128,
+            Err(e) => EPOCH - (e.duration().as_nanos() / 100) as i128,
+        })
+    };
+    Some(format!("{}:{}:{}", m.len(), ticks(m.created())?, ticks(m.modified())?))
+}
+
+/// Saved inspector position, `"left,top"`.
+pub fn inspector() -> Option<(f32, f32)> {
+    let t = read("inspector.txt")?;
+    let (l, t) = t.trim().split_once(',')?;
+    Some((l.parse().ok()?, t.parse().ok()?))
+}
+
+pub fn save_inspector(pos: Option<(f32, f32)>) {
+    match (pos, dir()) {
+        (Some((l, t)), _) => {
+            write("inspector.txt", &format!("{},{}", l.round(), t.round()));
+        }
+        (None, Some(d)) => {
+            let _ = fs::remove_file(d.join("inspector.txt"));
+        }
+        _ => {}
+    }
 }
 
 /// One recently analysed folder.

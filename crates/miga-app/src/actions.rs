@@ -1,0 +1,114 @@
+//! What the user can do on the map: confirm, confirm in bulk, open in Explorer.
+
+use crate::{
+    app::{Cx, Miga},
+    state::{self, State, Toggled},
+    store,
+};
+use miga_model::NodeId;
+
+impl Miga {
+    pub fn select(&mut self, id: NodeId, cx: &mut Cx) {
+        self.selected = Some(id);
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// `setConfirmation`: toggles the confirmation of `id`.
+    pub fn confirm(&mut self, id: NodeId, cx: &mut Cx) {
+        self.toggle_one(id);
+        self.after_confirm(cx);
+    }
+
+    fn toggle_one(&mut self, id: NodeId) {
+        if !self.editable() {
+            return;
+        }
+        let Some(map) = &self.map else { return };
+        let bytes = map.nodes[id].bytes;
+        let path = map.path(id);
+        match state::toggle(map, id, &mut self.decisions, || store::file_stamp(&path, bytes)) {
+            Err(message) => self.status = message.into(),
+            Ok(Toggled::File { path, stamp }) => {
+                match stamp {
+                    Some(s) => self.file_decisions.insert(path, s),
+                    None => self.file_decisions.remove(&path),
+                };
+                if !store::save_file_decisions(&self.file_decisions) {
+                    self.status = "La confirmación se conserva durante esta sesión.".into();
+                }
+            }
+            Ok(_) => {}
+        }
+    }
+
+    fn after_confirm(&mut self, cx: &mut Cx) {
+        if let Some(map) = &mut self.map {
+            map.propagate(&self.decisions.safe_files);
+        }
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// Suggestions of the folder on screen: children that are not Keep, largest first.
+    pub fn suggestions(&self) -> Vec<NodeId> {
+        let (Some(map), Some(cur)) = (&self.map, self.current) else { return vec![] };
+        state::items(map, cur).into_iter().filter(|&id| state::map_state(map, id, &self.decisions) != State::Keep).collect()
+    }
+
+    /// Items "Confirmar n" would confirm: confirmable in bulk and not yet Safe.
+    pub fn pending(&self) -> Vec<NodeId> {
+        let Some(map) = &self.map else { return vec![] };
+        self.suggestions()
+            .into_iter()
+            .filter(|&id| state::bulk_confirmable(map, id, &self.decisions) && state::map_state(map, id, &self.decisions) != State::Safe)
+            .collect()
+    }
+
+    /// Items "Quitar las n confirmaciones" would clear.
+    pub fn confirmed_here(&self) -> Vec<NodeId> {
+        let Some(map) = &self.map else { return vec![] };
+        self.suggestions()
+            .into_iter()
+            .filter(|&id| state::map_state(map, id, &self.decisions) == State::Safe && state::can_recycle(map, id, &self.decisions))
+            .collect()
+    }
+
+    /// Confirms every pending suggestion. Duplicates keep their group's keeper first.
+    pub fn confirm_all(&mut self, cx: &mut Cx) {
+        for id in self.pending() {
+            if let Some(map) = &self.map
+                && let Some(group) = map.nodes[id].group
+                && !self.decisions.keep.contains_key(&group)
+                && let Some(k) = state::keeper(map, group, &self.decisions)
+            {
+                self.decisions.keep.insert(group, k);
+            }
+            self.toggle_one(id);
+        }
+        self.after_confirm(cx);
+    }
+
+    pub fn clear_all(&mut self, cx: &mut Cx) {
+        for id in self.confirmed_here() {
+            self.toggle_one(id);
+        }
+        self.after_confirm(cx);
+    }
+
+    /// `explorer /select,"path"`.
+    pub fn show_in_explorer(&mut self, id: NodeId, cx: &mut Cx) {
+        let Some(map) = &self.map else { return };
+        let path = map.path(id);
+        let mut cmd = std::process::Command::new("explorer.exe");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.raw_arg(format!("/select,\"{path}\""));
+        }
+        if let Err(e) = cmd.spawn() {
+            self.status = format!("No se pudo abrir el Explorador: {e}").into();
+            cx.notify();
+        }
+    }
+}
