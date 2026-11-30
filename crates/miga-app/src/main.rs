@@ -1,6 +1,7 @@
 //! Miga: see what fills your disk and free space safely.
 #![windows_subsystem = "windows"]
 
+mod anim;
 mod app;
 mod format;
 mod header;

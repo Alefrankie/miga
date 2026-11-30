@@ -6,7 +6,8 @@ use crate::{
     progress::measure,
     state::{State, items, map_state},
 };
-use gpui::{ClickEvent, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui::{Animation, AnimationExt, ClickEvent, FontWeight, IntoElement, Window, div, ease_out_quint, prelude::*, px};
+use std::time::Duration;
 use miga_model::layout::{Split, Tile};
 
 pub fn render(this: &mut Miga, _window: &mut Window, cx: &mut Cx) -> impl IntoElement {
@@ -81,5 +82,9 @@ pub fn render(this: &mut Miga, _window: &mut Window, cx: &mut Cx) -> impl IntoEl
             tile
         })
         .collect();
-    div().size_full().px(px(20.)).pt(px(16.)).pb(px(20.)).child(area.children(blocks))
+    // Entering a folder fades its tiles in (260 ms); a new id per folder restarts it.
+    let tiles = area.children(blocks).with_animation(("enter", cur), Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()), |el, t| {
+        el.opacity(t)
+    });
+    div().size_full().px(px(20.)).pt(px(16.)).pb(px(20.)).child(tiles)
 }

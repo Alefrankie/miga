@@ -49,6 +49,7 @@ pub struct Miga {
     /// Size of the map area, measured during paint.
     pub map_size: Rc<Cell<Size<Pixels>>>,
     pub live_size: Rc<Cell<Size<Pixels>>>,
+    pub live_tweens: crate::anim::Tweens<String>,
     /// Status line after the map, without the duplicates part.
     base_status: String,
 }
@@ -78,6 +79,7 @@ impl Miga {
             layout: None,
             map_size: Rc::default(),
             live_size: Rc::default(),
+            live_tweens: crate::anim::Tweens::new(Duration::from_millis(420), Duration::from_millis(300)),
             base_status: String::new(),
         }
     }
@@ -292,7 +294,7 @@ impl Render for Miga {
         let c = self.colors;
         let body = match self.screen {
             Screen::Welcome => crate::welcome::render(self, cx).into_any_element(),
-            Screen::Scanning => crate::progress::render(self, cx).into_any_element(),
+            Screen::Scanning => crate::progress::render(self, window, cx).into_any_element(),
             Screen::Map => crate::treemap::render(self, window, cx).into_any_element(),
         };
         div()

@@ -1,15 +1,21 @@
 //! Scan progress: live map on the left, phase and findings on the right.
 
 use crate::{
+    anim::{Rect, Tweens},
     app::{Cx, Miga, icon, strong},
     format,
     theme::{DISPLAY_FONT, Palette},
 };
-use gpui::{FontWeight, IntoElement, Pixels, Size, canvas, div, prelude::*, px, relative};
+use gpui::{Animation, AnimationExt, FontWeight, IntoElement, Pixels, Size, Window, canvas, div, prelude::*, px, relative};
 use miga_model::layout::{Split, Tile};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::HashSet,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
+pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
     let c = this.colors;
     let Some(job) = &this.job else { return div() };
     let live = job.live.lock().unwrap();
@@ -50,9 +56,23 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
         .child(step_dot("Explorar", 0, step, c))
         .child(div().w(px(22.)).h(px(1.)).bg(c.line))
         .child(step_dot("Preparar el mapa", 1, step, c));
-    let bar = div().h(px(6.)).rounded(px(3.)).bg(c.line).overflow_hidden().child(match meter {
-        Some(f) => div().h_full().w(relative(f)).bg(c.accent),
-        None => div().h_full().w(relative(0.35)).bg(c.accent).opacity(0.6),
+    // Unknown total: a 160 px glow slides across the track every 1.6 s.
+    let bar = div().relative().h(px(6.)).rounded(px(3.)).bg(c.line).overflow_hidden().child(match meter {
+        Some(f) => div().h_full().w(relative(f)).bg(c.accent).into_any_element(),
+        None => div()
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(px(160.))
+            .bg(gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(c.accent.opacity(0.), 0.),
+                gpui::linear_color_stop(c.accent, 0.5),
+            ))
+            .with_animation("glow", Animation::new(Duration::from_millis(1600)).repeat().with_easing(gpui::ease_in_out), |el, t| {
+                el.left(px(-160. + 492. * t))
+            })
+            .into_any_element(),
     });
     let card = div()
         .flex()
@@ -106,7 +126,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
         .child(card)
         .when(any, |d| d.child(div().text_color(c.muted).mt(px(22.)).mb(px(10.)).child("Lo que vamos encontrando")))
         .child(findings);
-    div().size_full().flex().child(live_map(&parts, this.live_size.clone(), c)).child(side)
+    let live = live_map(&parts, this.live_size.clone(), &mut this.live_tweens, window, c);
+    div().size_full().flex().child(live).child(side)
 }
 
 fn step_dot(label: &'static str, index: usize, current: usize, c: Palette) -> impl IntoElement {
@@ -134,8 +155,15 @@ fn finding(glyph: char, title: String, subtitle: String, bytes: u64, c: Palette)
         .child(strong(format::size(bytes), 14.))
 }
 
-/// First-level entries laid out with the map's splits while the walk runs.
-fn live_map(parts: &[(String, bool, u64)], size: Rc<Cell<Size<Pixels>>>, c: Palette) -> impl IntoElement {
+/// First-level entries laid out with the map's splits while the walk runs. Blocks glide to
+/// their new place (420 ms) and new ones fade in (300 ms).
+fn live_map(
+    parts: &[(String, bool, u64)],
+    size: Rc<Cell<Size<Pixels>>>,
+    tweens: &mut Tweens<String>,
+    window: &mut Window,
+    c: Palette,
+) -> impl IntoElement {
     let top: Vec<&(String, bool, u64)> = parts.iter().filter(|p| p.2 > 0).take(160).collect();
     let area = size.get();
     let (w, h) = (f32::from(area.width) as i32, f32::from(area.height) as i32);
@@ -146,14 +174,22 @@ fn live_map(parts: &[(String, bool, u64)], size: Rc<Cell<Size<Pixels>>>, c: Pale
             split.place(0, 0, w, h, &mut tiles);
         }
     }
-    let blocks = tiles.into_iter().filter(|t| t.w >= 3 && t.h >= 3).map(|t| {
+    let now = Instant::now();
+    let mut busy = false;
+    let mut seen = HashSet::new();
+    let blocks: Vec<_> = tiles.into_iter().filter(|t| t.w >= 3 && t.h >= 3).map(|t| {
         let (name, dir, bytes) = top[t.index];
+        let target = Rect { x: t.x as f32, y: t.y as f32, w: (t.w - 3) as f32, h: (t.h - 3) as f32 };
+        let (r, opacity, moving) = tweens.step(name, target, now);
+        busy |= moving;
+        seen.insert(name.clone());
         let mut block = div()
             .absolute()
-            .left(px(t.x as f32))
-            .top(px(t.y as f32))
-            .w(px((t.w - 3) as f32))
-            .h(px((t.h - 3) as f32))
+            .left(px(r.x))
+            .top(px(r.y))
+            .w(px(r.w))
+            .h(px(r.h))
+            .opacity(opacity)
             .rounded(px(2.))
             .overflow_hidden()
             .bg(if *dir { c.keep } else { c.line });
@@ -165,7 +201,11 @@ fn live_map(parts: &[(String, bool, u64)], size: Rc<Cell<Size<Pixels>>>, c: Pale
             block = block.child(label);
         }
         block
-    });
+    }).collect();
+    tweens.keep_only(&seen);
+    if busy {
+        window.request_animation_frame();
+    }
     div()
         .flex_1()
         .min_w_0()
