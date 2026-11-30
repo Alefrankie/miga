@@ -1,0 +1,14 @@
+[package]
+name = "miga-model"
+description = "Miga's folder tree and the rules that decide what is protected or worth reviewing."
+edition.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+regex = "1"
+
+[dev-dependencies]
+proptest = "1"

@@ -7,7 +7,10 @@
   "scope_summary": "",
   "started_at_epoch": 1796061374.5100646,
   "completed_at": null,
-  "_active_bucket": null,
+  "_active_bucket": {
+    "name": "rewrite",
+    "started_at": 1796063270.6843917
+  },
   "_bucket_seconds": {
     "discovery": 785.9874186515808,
     "blueprint": 0.0,
@@ -93,6 +96,16 @@
       "clippy_warnings": 0,
       "failures_summary": "none",
       "fix_applied": "none"
+    },
+    {
+      "iteration": 3,
+      "total": 15,
+      "passed": 14,
+      "failed": 1,
+      "coverage_pct": null,
+      "clippy_warnings": 0,
+      "failures_summary": "model: wrong test expectation, safe-marked library",
+      "fix_applied": "test corrected to legacy Review() order: safe check precedes library flag"
     }
   ],
   "parity_iterations": [
@@ -108,6 +121,22 @@
       "iteration": 2,
       "seeds_tested": 22,
       "seeds_passed": 22,
+      "max_abs_error": "0",
+      "divergence_cause": "none",
+      "fix_applied": "none"
+    },
+    {
+      "iteration": 3,
+      "seeds_tested": 4,
+      "seeds_passed": 0,
+      "max_abs_error": "0",
+      "divergence_cause": "harness: Sort-Object culture order vs Rust ordinal order in children field",
+      "fix_applied": "ordinal Array.Sort in model_parity.ps1"
+    },
+    {
+      "iteration": 4,
+      "seeds_tested": 4,
+      "seeds_passed": 4,
       "max_abs_error": "0",
       "divergence_cause": "none",
       "fix_applied": "none"
