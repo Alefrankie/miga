@@ -96,6 +96,8 @@ pub struct Miga {
     pub thumbs: HashMap<NodeId, Option<Arc<gpui::RenderImage>>>,
     pub taskbar: Option<miga_platform::Taskbar>,
     pub hwnd: Option<isize>,
+    /// Inspector facts of the current selection (see `inspector::Facts`).
+    pub facts: std::cell::RefCell<Option<crate::inspector::Facts>>,
     /// Status line after the map, without the duplicates part.
     pub(crate) base_status: String,
 }
@@ -157,6 +159,7 @@ impl Miga {
             thumbs: HashMap::new(),
             taskbar: hwnd.and_then(miga_platform::Taskbar::new),
             hwnd,
+            facts: Default::default(),
             base_status: String::new(),
         }
     }

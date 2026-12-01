@@ -190,6 +190,49 @@ fn grip(this: &Miga, c: Palette, cx: &mut Cx) -> impl IntoElement {
         .child(div().w(px(36.)).h(px(4.)).rounded(px(2.)).bg(c.line))
 }
 
+/// What the Resumen tab shows about one node, worked out once per selection: it reads the
+/// disk and the registry, counts every file inside and sorts the children, which is far
+/// too slow to repeat on each frame while the panel is dragged or the map animates.
+pub struct Facts {
+    key: (usize, u64, usize, usize),
+    rows: Vec<(&'static str, String)>,
+    top: Vec<usize>,
+}
+
+fn cached<'a>(this: &'a Miga, id: usize, path: &str) -> std::cell::RefMut<'a, Facts> {
+    let map = this.map.as_ref().unwrap();
+    let n = &map.nodes[id];
+    // Node, size, children and arena size change whenever the map or the node does.
+    let key = (id, n.bytes, n.children.len(), map.nodes.len());
+    let mut slot = this.facts.borrow_mut();
+    if slot.as_ref().is_none_or(|f| f.key != key) {
+        let mut rows = vec![("Tipo", system::friendly_type(&n.name, n.dir))];
+        if let Ok(m) = std::fs::metadata(path) {
+            if let Ok(t) = m.modified() {
+                rows.push(("Modificado", format::date(t)));
+            }
+            if let Ok(t) = m.created() {
+                rows.push(("Creado", format::date(t)));
+            }
+        }
+        if n.dir {
+            rows.push(("Archivos", format::count(map.count_files(id))));
+        }
+        let top = if n.dir { state::items(map, id).into_iter().take(3).collect() } else { vec![] };
+        *slot = Some(Facts { key, rows, top });
+    }
+    std::cell::RefMut::map(slot, |s| s.as_mut().unwrap())
+}
+
+fn facts(this: &Miga, id: usize, path: &str) -> Vec<(&'static str, String)> {
+    cached(this, id, path).rows.clone()
+}
+
+fn facts_top(this: &Miga, id: usize) -> Vec<usize> {
+    let path = this.map.as_ref().map(|m| m.path(id)).unwrap_or_default();
+    cached(this, id, &path).top.clone()
+}
+
 fn summary(this: &Miga, id: usize, cur: usize, path: &str, cx: &mut Cx) -> gpui::AnyElement {
     let c = this.colors;
     let map = this.map.as_ref().unwrap();
@@ -200,19 +243,7 @@ fn summary(this: &Miga, id: usize, cur: usize, path: &str, cx: &mut Cx) -> gpui:
     } else {
         format!("{} · {} % de {}", format::size(n.bytes), (share * 100.0).round(), map.nodes[cur].name)
     };
-    let meta = std::fs::metadata(path).ok();
-    let mut facts = vec![("Tipo", system::friendly_type(&n.name, n.dir))];
-    if let Some(m) = &meta {
-        if let Ok(t) = m.modified() {
-            facts.push(("Modificado", format::date(t)));
-        }
-        if let Ok(t) = m.created() {
-            facts.push(("Creado", format::date(t)));
-        }
-    }
-    if n.dir {
-        facts.push(("Archivos", format::count(map.count_files(id))));
-    }
+    let facts = facts(this, id, path);
     let mut out = div()
         .flex()
         .flex_col()
@@ -223,7 +254,7 @@ fn summary(this: &Miga, id: usize, cur: usize, path: &str, cx: &mut Cx) -> gpui:
             div().flex().gap(px(10.)).text_size(px(12.)).child(div().w(px(80.)).text_color(c.muted).child(k)).child(div().flex_1().child(v))
         })));
     if n.dir && id != cur {
-        let top: Vec<usize> = state::items(map, id).into_iter().take(3).collect();
+        let top = facts_top(this, id);
         if !top.is_empty() {
             out = out.child(strong("Lo más grande dentro", 13.)).children(top.into_iter().map(|k| {
                 let (fill, _, _) = c.state(map_state(map, k, &this.decisions));
