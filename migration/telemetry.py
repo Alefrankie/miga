@@ -51,6 +51,9 @@ LEGACY_EXTS = {
     ".sh",
     ".bash",
     ".r",
+    # Miga: the legacy UI was PowerShell with C# helpers.
+    ".ps1",
+    ".cs",
 }
 RUST_EXTS = {".rs"}
 

@@ -1,4 +1,4 @@
-//! Miga: see what fills your disk and free space safely.
+﻿//! Miga: see what fills your disk and free space safely.
 #![windows_subsystem = "windows"]
 
 mod actions;
@@ -12,6 +12,7 @@ mod moving;
 mod preview;
 mod progress;
 mod recycle;
+mod scanning;
 mod state;
 mod store;
 mod suggest;
@@ -71,3 +72,4 @@ fn main() {
         cx.activate(true);
     });
 }
+

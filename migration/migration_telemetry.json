@@ -4,60 +4,57 @@
   "user": "developer",
   "model": null,
   "source_url": "",
-  "scope_summary": "",
+  "scope_summary": "Analizador de espacio en disco para Windows: PowerShell/WPF + C# + esc\u00e1ner Rust a un workspace Rust con GPUI",
   "started_at_epoch": 1796061374.5100646,
-  "completed_at": null,
-  "_active_bucket": {
-    "name": "rewrite",
-    "started_at": 1796063270.6843917
-  },
+  "completed_at": "2026-12-01 00:07 UTC",
+  "_active_bucket": null,
   "_bucket_seconds": {
     "discovery": 785.9874186515808,
     "blueprint": 0.0,
-    "rewrite": 0.0,
+    "rewrite": 20158.489527225494,
     "test_heal": 273.5276732444763,
     "parity": 0.9558565616607666,
-    "pgo_bench": 0.0
+    "pgo_bench": 162.9188449382782
   },
   "story": {
-    "headline": "",
-    "intro": "",
-    "ch1_narrative": "",
-    "ch2_narrative": "",
-    "ch3_narrative": "",
-    "ch4_narrative": "",
-    "ch5_narrative": ""
+    "headline": "Miga pasa de PowerShell + WPF a un \u00fanico ejecutable Rust con GPUI",
+    "intro": "Migr\u00e9 un analizador de espacio en disco para Windows hecho con PowerShell, WPF y cuatro archivos C# compilados en cada arranque, a un workspace Rust con interfaz GPUI. Mantuve las reglas de seguridad al pie de la letra y med\u00ed cada paso contra la versi\u00f3n anterior.",
+    "ch1_narrative": "Empec\u00e9 midiendo la versi\u00f3n antigua y guardando el c\u00f3digo en git. Escrib\u00ed una comparaci\u00f3n A/B: 22 de 22 casos del esc\u00e1ner y unos 51 000 nodos del modelo coincidieron exactamente con el original. En el camino encontr\u00e9 un fallo real: el top-5 de archivos m\u00e1s grandes cambiaba entre ejecuciones con archivos del mismo tama\u00f1o.",
+    "ch2_narrative": "Constru\u00ed la interfaz en GPUI a partir de una especificaci\u00f3n extra\u00edda de las 2300 l\u00edneas de PowerShell: bienvenida, progreso con mapa en vivo, mapa proporcional, inspector, confirmaciones y sugerencias. Despu\u00e9s redise\u00f1\u00e9 el modelo para que cada nodo guarde solo su nombre y su padre, y verifiqu\u00e9 que el resultado era id\u00e9ntico al anterior en cuatro carpetas reales.",
+    "ch3_narrative": "Mover a la Papelera se hace con la operaci\u00f3n de Windows con deshacer y sin di\u00e1logos: lo que no cabe en la Papelera se omite, nunca se borra para siempre. Antes de cada elemento repito las comprobaciones: copia id\u00e9ntica, archivo sin cambios, sin instalaci\u00f3n registrada, unidad local fija, sin enlaces y sin procesos que lo usen. Un panic por inicializaci\u00f3n de COM me oblig\u00f3 a mover esa operaci\u00f3n a un hilo propio.",
+    "ch4_narrative": "El \u00fanico c\u00f3digo unsafe vive en miga-platform, con un comentario SAFETY por bloque: tipo de unidad, etiquetas de rean\u00e1lisis, m\u00f3dulos cargados por cada proceso, miniaturas del shell, barra de tareas y barra de t\u00edtulo. El resto del workspace est\u00e1 bajo forbid(unsafe_code) y clippy no da avisos.",
+    "ch5_narrative": "Termin\u00e9 con PGO y LTO completo, entrenados con tres carpetas reales: el an\u00e1lisis de C:\\dev baj\u00f3 de 4120 a 2991 ms (un 27 %) sin cambiar la memoria. Omit\u00ed la etapa SoA/SIMD de la skill porque recorrer el disco est\u00e1 limitado por la lectura, no por el c\u00e1lculo."
   },
   "census": {
     "before": {
-      "scanned": false,
-      "files": 0,
-      "code_loc": 0,
-      "comment_loc": 0,
-      "comment_pct": null,
-      "max_file_loc": 0,
-      "avg_file_loc": 0,
-      "files_under_400_pct": null,
+      "scanned": true,
+      "files": 5,
+      "code_loc": 2774,
+      "comment_loc": 69,
+      "comment_pct": 2.5,
+      "max_file_loc": 2298,
+      "avg_file_loc": 569,
+      "files_under_400_pct": 80.0,
       "doc_tests": 0,
-      "max_nesting_depth": null,
-      "avg_fn_loc": null,
-      "hazards_count": null,
+      "max_nesting_depth": 6,
+      "avg_fn_loc": 6,
+      "hazards_count": 249,
       "latent_bugs_found": 1
     },
     "after": {
-      "scanned": false,
-      "files": 0,
-      "code_loc": 0,
-      "comment_loc": 0,
-      "comment_pct": null,
-      "max_file_loc": 0,
-      "avg_file_loc": 0,
-      "files_under_400_pct": null,
-      "doc_tests": 0,
-      "max_nesting_depth": null,
-      "avg_fn_loc": null,
-      "unsafe_blocks": null,
-      "forbid_unsafe": false,
+      "scanned": true,
+      "files": 42,
+      "code_loc": 5404,
+      "comment_loc": 508,
+      "comment_pct": 9.4,
+      "max_file_loc": 289,
+      "avg_file_loc": 141,
+      "files_under_400_pct": 100.0,
+      "doc_tests": 7,
+      "max_nesting_depth": 8,
+      "avg_fn_loc": 20,
+      "unsafe_blocks": 26,
+      "forbid_unsafe": true,
       "branch_coverage_pct": null,
       "clippy_warnings": 0
     }
@@ -145,29 +142,183 @@
   "benchmarks": [
     {
       "stage": "legacy_baseline",
-      "label": "clonspacesniffer --map C:\\dev (warm)",
-      "wall_time_ms": 60622.0,
-      "peak_rss_mb": 172.3,
+      "label": "Legacy WPF app, C:\\dev, scan start to map (median of 3, whole process tree)",
+      "wall_time_ms": 7786.0,
+      "peak_rss_mb": 770.0,
       "speedup": 1.0,
-      "notes": ""
+      "notes": "same method as the Rust rows; measured 2026-11-30 at commit 69bd483. The legacy app did not read Windows usage before showing the map; the Rust rows do."
     },
     {
       "stage": "safe_rust",
-      "label": "GPUI app, C:\\dev, scan start to map (median of 3)",
-      "wall_time_ms": 1863.0,
-      "peak_rss_mb": 271.0,
-      "speedup": 32.54,
-      "notes": "legacy WPF same method: 7786 ms, 770 MB tree; startup 389 vs 1826 ms"
+      "label": "GPUI app, C:\\dev, scan start to map incl. Windows usage (median of 3)",
+      "wall_time_ms": 4120.0,
+      "peak_rss_mb": 272.0,
+      "speedup": 1.89,
+      "notes": "release build, no LTO"
+    },
+    {
+      "stage": "pgo_lto",
+      "label": "PGO (trained on C:\\dev and two more folders) + fat LTO, same workload (median of 3)",
+      "wall_time_ms": 2991.0,
+      "peak_rss_mb": 274.0,
+      "speedup": 2.6,
+      "notes": "-27% vs release; startup 509 vs 470 ms (noise)"
     }
   ],
-  "time_buckets": [],
-  "scorecard": [],
-  "roi": {},
+  "time_buckets": [
+    {
+      "bucket": "discovery",
+      "label": "Discovery & Baseline Capture",
+      "minutes": 13,
+      "color": "bg-sky-400"
+    },
+    {
+      "bucket": "blueprint",
+      "label": "Deep Audit & 6-Section Blueprint",
+      "minutes": 0,
+      "color": "bg-indigo-400"
+    },
+    {
+      "bucket": "rewrite",
+      "label": "Safe Rust Rewrite & Modularization",
+      "minutes": 336,
+      "color": "bg-emerald-400"
+    },
+    {
+      "bucket": "test_heal",
+      "label": "Test Generation & Self-Healing Loop",
+      "minutes": 5,
+      "color": "bg-amber-400"
+    },
+    {
+      "bucket": "parity",
+      "label": "A/B Differential Parity Verification",
+      "minutes": 1,
+      "color": "bg-cyan-400"
+    },
+    {
+      "bucket": "pgo_bench",
+      "label": "PGO Profiling & Criterion Benchmarks",
+      "minutes": 3,
+      "color": "bg-violet-400"
+    }
+  ],
+  "scorecard": [
+    {
+      "id": "speed",
+      "title": "Speed & PGO Throughput",
+      "icon": "\u26a1",
+      "before_score": 38,
+      "before_grade": "F",
+      "before_label": "7786.0 ms (1.0x)",
+      "after_score": 84,
+      "after_grade": "B+",
+      "after_label": "2991.0 ms (2.60x)",
+      "delta_badge": "2.60x Faster",
+      "explanation": "Wall-clock runtime comparison across baseline, Struct-of-Arrays (SoA) layout, and LLVM Profile-Guided Optimization (PGO)."
+    },
+    {
+      "id": "memory",
+      "title": "Memory Efficiency (RSS)",
+      "icon": "\ud83d\udcbe",
+      "before_score": 36,
+      "before_grade": "F",
+      "before_label": "770.0 MB Peak RSS",
+      "after_score": 89,
+      "after_grade": "A-",
+      "after_label": "274.0 MB Peak RSS",
+      "delta_badge": "-64.4% RAM",
+      "explanation": "Peak resident memory footprint with pre-allocated workspace buffers and zero hot-loop heap allocations."
+    },
+    {
+      "id": "safety",
+      "title": "Memory Safety (Unsafe Audit)",
+      "icon": "\ud83d\udee1\ufe0f",
+      "before_score": 0,
+      "before_grade": "F",
+      "before_label": "249 Pointer/State Hazards",
+      "after_score": 0,
+      "after_grade": "F",
+      "after_label": "26 Unsafe Blocks",
+      "delta_badge": "26 Unsafe",
+      "explanation": "Compile-time memory safety enforced via #![forbid(unsafe_code)], eliminating raw pointer and buffer hazards."
+    },
+    {
+      "id": "parity",
+      "title": "Output Parity & Determinism",
+      "icon": "\ud83c\udfaf",
+      "before_score": null,
+      "before_grade": "N/A",
+      "before_label": "Not measured",
+      "after_score": 100,
+      "after_grade": "A+",
+      "after_label": "100.0% across 4 Seeds",
+      "delta_badge": "100.0% Verified",
+      "explanation": "Automated A/B differential harness verified output equivalence across 4 deterministic seeds."
+    },
+    {
+      "id": "quality",
+      "title": "Code Quality & Test Coverage",
+      "icon": "\u2705",
+      "before_score": null,
+      "before_grade": "N/A",
+      "before_label": "Not measured",
+      "after_score": null,
+      "after_grade": "N/A",
+      "after_label": "Not measured",
+      "delta_badge": "Not measured",
+      "explanation": "Unit, integration, doc-tests, and property-based proptest suites with clippy -D warnings verification."
+    },
+    {
+      "id": "hygiene",
+      "title": "Code Hygiene & Documentation",
+      "icon": "\ud83d\udcda",
+      "before_score": 37,
+      "before_grade": "F",
+      "before_label": "2.5% Comments \u2022 2298 Max LOC",
+      "after_score": 77,
+      "after_grade": "B",
+      "after_label": "9.4% Docs \u2022 289 Max LOC",
+      "delta_badge": "+276% Docs",
+      "explanation": "Public types and functions documented with rustdoc and runnable doc-tests, targeting <=400 LOC per file."
+    },
+    {
+      "id": "simplicity",
+      "title": "Cognitive Simplicity",
+      "icon": "\ud83e\udde9",
+      "before_score": 68,
+      "before_grade": "C",
+      "before_label": "Depth 6 \u2022 6 LOC/Fn",
+      "after_score": 76,
+      "after_grade": "B",
+      "after_label": "Depth 8 \u2022 20 LOC/Fn",
+      "delta_badge": "+233% Fn Size",
+      "explanation": "Decomposed deeply nested monolithic functions and mutable globals into small, composable functions."
+    },
+    {
+      "id": "cost",
+      "title": "Compute Throughput Efficiency",
+      "icon": "\u2601\ufe0f",
+      "before_score": null,
+      "before_grade": "N/A",
+      "before_label": "Not measured",
+      "after_score": 81,
+      "after_grade": "B+",
+      "after_label": "2.60x Throughput / Node",
+      "delta_badge": "-62% Compute Hrs",
+      "explanation": "Measured execution speedup and memory reduction per node across benchmark stages."
+    }
+  ],
+  "roi": {
+    "total_ai_minutes": 358,
+    "total_ai_hours": 5.97,
+    "active_buckets_count": 5
+  },
   "spotlight": {
-    "explanation": "",
-    "legacy_file": "",
-    "legacy_code": "",
-    "rust_file": "",
-    "rust_code": ""
+    "explanation": "El \u00e1rbol ya no viaja como texto entre dos procesos: el esc\u00e1ner entrega cada carpeta al modelo en memoria y cada nodo guarda solo su nombre y su padre. En C:\\dev el mapa llega unas 4 veces antes (7786 ms frente a 1863 ms, antes de a\u00f1adir la lectura de procesos) y con 2,8 veces menos memoria (770 MB frente a 271 MB).",
+    "legacy_file": "src/mapbuilder.cs",
+    "legacy_code": "// mapbuilder.cs: the scanner printed every file as text, PowerShell piped it here,\n// and the tree was rebuilt by parsing that text line by line.\nforeach (string raw in text.Split('\\n')) {\n    string[] f = raw.TrimEnd('\\r').Split(new[] { '\\t' }, 3);\n    if (f.Length != 3) continue;\n    string path = f[2];\n    switch (f[0]) {\n        case D: case F: nodes[path] = new MigaNode { path = path, name = Name(path), ... };",
+    "rust_file": "crates/miga-app/src/job.rs",
+    "rust_code": "// miga-scan hands each folder straight to the model: no text, no second process,\n// and each node keeps only its name and its parent.\nimpl Sink for Shared {\n    fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)]) {\n        self.listing.lock().unwrap().add(dir, build, files);\n    }\n}\nlet map = Map::from_listing(listing, &root.display().to_string(), &ctx, w.errors, w.links);"
   }
 }
