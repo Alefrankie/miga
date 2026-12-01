@@ -179,6 +179,7 @@ fn grip(this: &Miga, c: Palette, cx: &mut Cx) -> impl IntoElement {
                 cx.notify();
             }),
         )
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
         .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
             if e.click_count() == 2 {
                 this.inspector_at = None;

@@ -15,6 +15,14 @@ impl Miga {
         self.inspector_at.unwrap_or_else(|| point(self.ws_bounds.get().size.width - px(WIDTH + 40.), px(28.)))
     }
 
+    /// Stops dragging the inspector and remembers where it was left.
+    pub fn end_drag(&mut self, cx: &mut crate::app::Cx) {
+        if self.dragging.take().is_some() {
+            crate::store::save_inspector(self.inspector_at.map(|p| (f32::from(p.x), f32::from(p.y))));
+            cx.notify();
+        }
+    }
+
     /// Moves the inspector, kept inside the workspace, and remembers the place.
     pub fn move_inspector(&mut self, at: Point<Pixels>) {
         self.inspector_at = Some(self.clamp_inspector(at));
@@ -54,21 +62,18 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
         .size_full()
         .child(measure_bounds(this.ws_bounds.clone()))
         .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-            if let Some(offset) = this.dragging {
-                // Positions here are window coordinates; the workspace starts below the header.
-                this.inspector_at = Some(this.clamp_inspector(e.position - offset));
-                cx.notify();
+            let Some(offset) = this.dragging else { return };
+            // The release can land on the panel itself (which blocks clicks from reaching
+            // the tiles) or outside the window, so a move without the button ends the drag.
+            if e.pressed_button != Some(MouseButton::Left) {
+                this.end_drag(cx);
+                return;
             }
+            // Positions here are window coordinates; the workspace starts below the header.
+            this.inspector_at = Some(this.clamp_inspector(e.position - offset));
+            cx.notify();
         }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                if this.dragging.take().is_some() {
-                    crate::store::save_inspector(this.inspector_at.map(|p| (f32::from(p.x), f32::from(p.y))));
-                    cx.notify();
-                }
-            }),
-        )
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)))
         .child(div().absolute().left(px(20.)).right(px(20.)).top(px(16.)).bottom(px(84.)).child(map))
         .child(div().absolute().left(at.x).top(at.y).child(inspector))
         .child(div().absolute().left(px(20.)).right(px(20.)).bottom(px(16.)).child(suggest))
