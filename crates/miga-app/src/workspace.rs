@@ -6,7 +6,7 @@ use crate::{
     state,
     verdict::verdict,
 };
-use gpui::{Bounds, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, point, prelude::*, px};
+use gpui::{Bounds, DispatchPhase, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, point, prelude::*, px};
 use std::{cell::Cell, rc::Rc};
 
 impl Miga {
@@ -31,7 +31,7 @@ impl Miga {
 
     /// Keeps the inspector inside the workspace, 8 px from the edges and clear of the
     /// suggestions strip (96 px at the bottom).
-    fn clamp_inspector(&self, at: Point<Pixels>) -> Point<Pixels> {
+    pub(crate) fn clamp_inspector(&self, at: Point<Pixels>) -> Point<Pixels> {
         let ws = self.ws_bounds.get().size;
         let panel = self.inspector_size.get();
         let max_x = (ws.width - px(WIDTH + 8.)).max(px(8.));
@@ -57,28 +57,52 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
     let suggest = crate::suggest::render(this, cx);
     let menu = menu(this, cx);
     let dialog = crate::moving::render_dialog(this, cx);
+    let drag = this.dragging.is_some().then(|| drag_listener(cx.entity()));
     div()
         .relative()
         .size_full()
         .child(measure_bounds(this.ws_bounds.clone()))
-        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-            let Some(offset) = this.dragging else { return };
-            // The release can land on the panel itself (which blocks clicks from reaching
-            // the tiles) or outside the window, so a move without the button ends the drag.
-            if e.pressed_button != Some(MouseButton::Left) {
-                this.end_drag(cx);
-                return;
-            }
-            // Positions here are window coordinates; the workspace starts below the header.
-            this.inspector_at = Some(this.clamp_inspector(e.position - offset));
-            cx.notify();
-        }))
-        .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)))
+        .children(drag)
         .child(div().absolute().left(px(20.)).right(px(20.)).top(px(16.)).bottom(px(84.)).child(map))
         .child(div().absolute().left(at.x).top(at.y).child(inspector))
         .child(div().absolute().left(px(20.)).right(px(20.)).bottom(px(16.)).child(suggest))
         .children(menu)
         .children(dialog)
+}
+
+/// While the inspector is dragged, follows the mouse at window level. Element listeners
+/// only fire for the element under the cursor, and during a drag the cursor is on the
+/// panel, which blocks the mouse from the map: most moves never arrived and the panel
+/// jumped. The capture phase sees every move and release, wherever the cursor is.
+fn drag_listener(view: gpui::Entity<Miga>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let moves = view.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                moves.update(cx, |this, cx| {
+                    let Some(offset) = this.dragging else { return };
+                    // A move without the button means it was released outside the window.
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        this.end_drag(cx);
+                        return;
+                    }
+                    this.inspector_at = Some(this.clamp_inspector(e.position - offset));
+                    cx.notify();
+                });
+            });
+            window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                    view.update(cx, |this, cx| this.end_drag(cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Records the workspace's bounds (origin included) and redraws when they change.
