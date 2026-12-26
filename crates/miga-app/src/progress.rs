@@ -221,7 +221,8 @@ pub fn measure(cell: Rc<Cell<Size<Pixels>>>) -> impl IntoElement {
         move |bounds, window, _| {
             if cell.get() != bounds.size {
                 cell.set(bounds.size);
-                window.refresh();
+                // GPUI ignores a refresh asked for while drawing, which left the map blank.
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, _, _, _| {},
