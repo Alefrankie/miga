@@ -9,26 +9,27 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Folders as the scanner read them: each with its Cargo flag and its files (size, name).
+/// Folders as the scanner read them: each with its Cargo flag and its files (size, day, name).
 /// Only folder paths are kept whole; files keep just their name.
 #[derive(Default)]
 pub struct Listing {
     dirs: Vec<Folder>,
 }
 
-/// A folder's path, its Cargo flag and its files as (size, name).
-pub type Folder = (String, bool, Vec<(u64, Box<str>)>);
+/// A folder's path, its Cargo flag and its files as (size, day it changed, name).
+pub type Folder = (String, bool, Vec<(u64, u16, Box<str>)>);
 
 impl Listing {
     /// Adds one folder read by the scanner (see `miga_scan::Sink::directory`).
-    pub fn add(&mut self, dir: &Path, cargo: bool, files: &[(u64, PathBuf)]) {
-        let files = files.iter().map(|(n, p)| (*n, p.file_name().map_or_else(|| "".into(), |f| f.to_string_lossy().into()))).collect();
+    pub fn add(&mut self, dir: &Path, cargo: bool, files: &[(u64, PathBuf)], days: &[u16]) {
+        let days = days.iter().copied().chain(std::iter::repeat(0));
+        let files = files.iter().zip(days).map(|((n, p), day)| (*n, day, p.file_name().map_or_else(|| "".into(), |f| f.to_string_lossy().into()))).collect();
         self.dirs.push((dir.display().to_string(), cargo, files));
     }
 
     /// Adds a folder given as text, for tests and tools.
     pub fn add_text(&mut self, dir: &str, cargo: bool, files: Vec<(u64, Box<str>)>) {
-        self.dirs.push((dir.into(), cargo, files));
+        self.dirs.push((dir.into(), cargo, files.into_iter().map(|(n, name)| (n, 0, name)).collect()));
     }
 }
 
@@ -70,14 +71,16 @@ impl Map {
                 map.root_id = Some(id as NodeId);
             }
             by_path.insert(fold(&path), id);
-            for (bytes, name) in files {
-                map.add(Some(id), name, false, bytes, false);
+            for (bytes, day, name) in files {
+                let file = map.add(Some(id), name, false, bytes, false);
+                map.nodes[file as usize].modified = day;
             }
         }
         drop(by_path);
         for id in map.post_order() {
             if let Some(p) = map.parent(id) {
                 map.nodes[p].bytes += map.nodes[id].bytes;
+                map.nodes[p].modified = map.nodes[p].modified.max(map.nodes[id].modified);
             }
         }
         map.classify(ctx);

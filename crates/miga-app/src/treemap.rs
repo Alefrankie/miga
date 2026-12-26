@@ -92,7 +92,8 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
         .into_iter()
         .map(|(t, rect, opacity)| {
             let id = layout.items[t.index];
-            Small { id, rect, fill: fill(map_state(map, id, d), c).opacity(opacity), selected: this.selected == Some(id) }
+            let (fill, note) = this.lens.look(map, id, c).map_or_else(|| (fill(map_state(map, id, d), c), None), |l| (l.fill, l.note));
+            Small { id, rect, fill: fill.opacity(opacity), selected: this.selected == Some(id), note }
         })
         .collect();
     let specks = (!small.is_empty()).then(|| specks(small, map, d, c, window, cx));
@@ -102,7 +103,9 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
             let id = layout.items[t.index];
             let n = &map.nodes[id];
             let st = map_state(map, id, d);
-            let fill = fill(st, c);
+            let look = this.lens.look(map, id, c);
+            let (fill, ink) = look.as_ref().map_or_else(|| (fill(st, c), c.tile_ink), |l| (l.fill, l.ink));
+            let note = look.and_then(|l| l.note);
             let dir = n.dir;
             let moving = job.as_ref().and_then(|j| j.ids.iter().position(|&i| i == id).map(|index| (j, index)));
             let mut tile = div()
@@ -119,8 +122,8 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
                 .border_color(if this.selected == Some(id) { c.selection } else { gpui::transparent_black() })
                 .overflow_hidden()
                 .cursor_pointer()
-                .text_color(c.tile_ink)
-                .tooltip(crate::tooltip::text(about(&n.name, n.bytes, st), c))
+                .text_color(ink)
+                .tooltip(crate::tooltip::text(about(&n.name, n.bytes, st, note.as_deref()), c))
                 .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                     this.select(id, cx);
                     if e.click_count() == 2 && dir {
@@ -146,7 +149,8 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
                     .child(lines(div().font_weight(FontWeight::SEMIBOLD).text_size(px(if big { 21. } else { 13. })), 1).child(n.name.to_string()));
                 if t.h > 63 {
                     let pct = (n.bytes as f64 / folder_bytes as f64 * 100.0).round();
-                    label = label.child(div().whitespace_nowrap().child(format!("{}   ·   {pct} %", format::size(n.bytes))));
+                    let share = note.unwrap_or_else(|| format!("{pct} %"));
+                    label = label.child(lines(div(), 1).child(format!("{}   ·   {share}", format::size(n.bytes))));
                 }
                 let mut row = div().flex().size_full().child(label);
                 if state::quick_confirm(map, id, d) {
@@ -165,7 +169,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
                         .tooltip(crate::tooltip::text(state::quick_tip(map, id, d), c))
                         .child(icon(glyph, 12.));
                     if editable {
-                        button = button.cursor_pointer().hover(|s| s.bg(c.tile_ink.opacity(0.14))).on_click(cx.listener(move |this, _, _, cx| {
+                        button = button.cursor_pointer().hover(|s| s.bg(ink.opacity(0.14))).on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.confirm(id, cx);
                         }));
@@ -200,9 +204,10 @@ fn empty(nothing: bool, c: Palette) -> impl IntoElement {
     div().size_full().flex().flex_col().items_center().justify_center().gap(px(10.)).text_color(c.muted).child(icon('\u{E8B7}', 40.)).child(div().text_size(px(14.)).child(text))
 }
 
-/// Tooltip of a tile: its whole name, and below its size and state.
-fn about(name: &str, bytes: u64, state: State) -> String {
-    format!("{name}\n{} · {}", format::size(bytes), state.label())
+/// Tooltip of a tile: its whole name, and below its size, its state and what the lens says.
+fn about(name: &str, bytes: u64, state: State, note: Option<&str>) -> String {
+    let note = note.map_or_else(String::new, |n| format!(" · {n}"));
+    format!("{name}\n{} · {}{note}", format::size(bytes), state.label())
 }
 
 /// Whether a tile has room for its name.
@@ -224,6 +229,7 @@ struct Small {
     rect: Rect,
     fill: Hsla,
     selected: bool,
+    note: Option<String>,
 }
 
 /// Every small tile in one layer, which works out the tile under the mouse by itself. Only
@@ -240,7 +246,7 @@ fn specks(small: Vec<Small>, map: &Map, d: &state::Decisions, c: Palette, window
             .w(px(r.w))
             .h(px(r.h))
             .cursor_pointer()
-            .tooltip(crate::tooltip::text(about(&n.name, n.bytes, map_state(map, s.id, d)), c))
+            .tooltip(crate::tooltip::text(about(&n.name, n.bytes, map_state(map, s.id, d), s.note.as_deref()), c))
     });
     let small = Rc::new(small);
     let origin = Rc::new(Cell::new(Point::<Pixels>::default()));

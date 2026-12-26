@@ -12,7 +12,7 @@ mod walk;
 
 pub use cache::Cache;
 pub use dups::{Groups, same_content, verify};
-pub use walk::{Walk, walk};
+pub use walk::{Walk, day, walk};
 
 use std::{
     ffi::OsStr,
@@ -37,9 +37,10 @@ pub enum Progress<'a> {
 ///
 /// Methods are called from worker threads, so implementations must be `Sync`.
 pub trait Sink: Sync {
-    /// One directory was read. `files` holds `(size, path)` in directory order; `build` is
-    /// true inside a recognised Cargo build folder. Called even when reading failed.
-    fn directory(&self, _dir: &Path, _build: bool, _files: &[(u64, PathBuf)]) {}
+    /// One directory was read. `files` holds `(size, path)` in directory order and
+    /// `days` the [`day`] each one last changed; `build` is true inside a recognised Cargo
+    /// build folder. Called even when reading failed.
+    fn directory(&self, _dir: &Path, _build: bool, _files: &[(u64, PathBuf)], _days: &[u16]) {}
     /// Periodic progress, about every 250 ms.
     fn progress(&self, _progress: Progress<'_>) {}
     /// Return true to stop early. The walk then drops queued folders and the verify pass

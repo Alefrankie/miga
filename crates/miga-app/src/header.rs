@@ -65,7 +65,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     } else {
         bulk.opacity(0.45)
     };
-    bar.child(div().flex().gap(px(14.)).children(legend))
+    bar.child(div().flex().gap(px(14.)).when(this.screen != Screen::Map || this.lens.verdict_colors(), |d| d.children(legend)))
         .child(bulk)
         .child(
             div()

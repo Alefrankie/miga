@@ -11,7 +11,8 @@ use std::collections::HashMap;
 
 impl Miga {
     /// Tab and Shift+Tab move between controls and Escape cancels the analysis. On the map,
-    /// arrows select tiles, Space confirms the selected one and Delete asks to move it.
+    /// arrows select tiles, Space confirms the selected one, Delete asks to move it and Ctrl+F
+    /// searches.
     pub fn screen_key(&mut self, key: &gpui::Keystroke, window: &mut gpui::Window, cx: &mut Cx) {
         match (key.key.as_str(), self.screen) {
             ("tab", Screen::Welcome | Screen::Scanning) => {
@@ -21,9 +22,18 @@ impl Miga {
                 }
             }
             ("escape", Screen::Scanning) => self.cancel_scan(cx),
-            (key, Screen::Map) if self.dialog.is_none() && self.viewer.is_none() => self.map_key(key, cx),
+            ("f", Screen::Map) if key.modifiers.control && self.dialog.is_none() && self.viewer.is_none() => window.focus(&self.lens.focus),
+            ("tab", Screen::Map) if self.dialog.is_none() && self.viewer.is_none() => {
+                if key.modifiers.shift { window.focus_prev() } else { window.focus_next() }
+            }
+            (key, Screen::Map) if self.dialog.is_none() && self.viewer.is_none() && self.map_keys(window) => self.map_key(key, cx),
             _ => {}
         }
+    }
+
+    /// Whether keys go to the map, and not to a control that has the focus.
+    pub fn map_keys(&self, window: &gpui::Window) -> bool {
+        self.focus.is_focused(window) || self.grip_focus.is_focused(window)
     }
 
     fn map_key(&mut self, key: &str, cx: &mut Cx) {
@@ -123,10 +133,14 @@ impl Miga {
             .collect()
     }
 
-    /// Confirms every pending suggestion. Duplicates keep their group's keeper first.
+    /// Confirms every pending suggestion.
     pub fn confirm_all(&mut self, cx: &mut Cx) {
-        let pending = self.pending();
-        for &id in &pending {
+        self.confirm_these(&self.pending(), cx);
+    }
+
+    /// Confirms `ids`, none of them confirmed yet. Duplicates keep their group's keeper first.
+    pub fn confirm_these(&mut self, ids: &[NodeId], cx: &mut Cx) {
+        for &id in ids {
             if let Some(map) = &self.map
                 && let Some(group) = map.nodes[id].group
                 && !self.decisions.keep.contains_key(&group)
@@ -135,7 +149,7 @@ impl Miga {
                 self.decisions.keep.insert(group, k);
             }
         }
-        self.toggle(&pending);
+        self.toggle(ids);
         self.after_confirm(cx);
     }
 

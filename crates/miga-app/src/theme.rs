@@ -90,6 +90,22 @@ impl Palette {
 }
 
 impl Palette {
+    /// Fill and ink of an age band, from the most recent (0) to the oldest (3). Older stands
+    /// out more from the background.
+    pub fn age(&self, band: usize) -> (Hsla, Hsla) {
+        let light = self.surface.l > 0.5;
+        match (band, light) {
+            (0, true) => (c(0xEFEAE4), c(0x222222)),
+            (1, true) => (c(0xCFC5BB), c(0x222222)),
+            (2, true) => (c(0x7A6F67), c(0xFFFFFF)),
+            (_, true) => (c(0x443E3A), c(0xFFFFFF)),
+            (0, false) => (c(0x2B2523), c(0xF4EFEA)),
+            (1, false) => (c(0x4A413D), c(0xF4EFEA)),
+            (2, false) => (c(0x75695F), c(0xFFFFFF)),
+            (_, false) => (c(0xCFC5BB), c(0x181514)),
+        }
+    }
+
     /// Fill, soft background and ink of a map state.
     pub fn state(&self, s: crate::state::State) -> (Hsla, Hsla, Hsla) {
         match s {

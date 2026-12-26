@@ -5,8 +5,11 @@ use proptest::prelude::*;
 const ROOT: &str = "C:\\r";
 
 /// Builds a map from `D`/`F`/`C`/`S` lines, the shape of the old scanner protocol.
+/// A folder's path, its Cargo flag and its files as (size, name).
+type Folder = (String, bool, Vec<(u64, Box<str>)>);
+
 fn from_lines(lines: &[&str], installed: &HashMap<String, String>, managed: &[String]) -> Map {
-    let mut dirs: Vec<crate::build::Folder> = vec![];
+    let mut dirs: Vec<Folder> = vec![];
     let mut dups: Vec<(u64, Vec<Vec<PathBuf>>)> = vec![];
     let (mut warnings, mut links) = (0, 0);
     for line in lines {

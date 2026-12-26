@@ -49,11 +49,12 @@ fn cargo_build(dir: &Path) -> bool {
         && regular_file(dir.join(".rustc_info.json"))
 }
 
-/// Reads one directory: subdirectories to queue, files with their size, errors and links.
-type Listing = (Vec<PathBuf>, Vec<(u64, PathBuf)>, u64, u64);
+/// Reads one directory: subdirectories to queue, files with their size, the day each one
+/// changed, errors and links.
+type Listing = (Vec<PathBuf>, Vec<(u64, PathBuf)>, Vec<u16>, u64, u64);
 
 fn list(dir: &Path) -> Listing {
-    let (mut subdirs, mut found, mut errors, mut links) = (vec![], vec![], 0, 0);
+    let (mut subdirs, mut found, mut days, mut errors, mut links) = (vec![], vec![], vec![], 0, 0);
     match fs::read_dir(dir) {
         Err(_) => errors += 1,
         Ok(entries) => {
@@ -68,11 +69,17 @@ fn list(dir: &Path) -> Listing {
                     subdirs.push(p);
                 } else if m.is_file() {
                     found.push((m.len(), p));
+                    days.push(m.modified().map_or(0, day));
                 }
             }
         }
     }
-    (subdirs, found, errors, links)
+    (subdirs, found, days, errors, links)
+}
+
+/// Days from 1970 to `t`, which fits until 2149; 0 for anything earlier.
+pub fn day(t: std::time::SystemTime) -> u16 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_secs() / 86_400).try_into().unwrap_or(u16::MAX))
 }
 
 impl Walk {
@@ -164,9 +171,9 @@ pub fn walk(root: &Path, sink: Option<&dyn Sink>) -> io::Result<Walk> {
                         build = Some(s.builds.len());
                         s.builds.push((dir.clone(), 0));
                     }
-                    let (subdirs, found, errors, links) = list(&dir);
+                    let (subdirs, found, days, errors, links) = list(&dir);
                     if let Some(s) = sink {
-                        s.directory(&dir, build.is_some(), &found);
+                        s.directory(&dir, build.is_some(), &found, &days);
                     }
                     {
                         let mut s = state.lock().unwrap();

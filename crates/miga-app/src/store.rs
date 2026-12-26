@@ -19,7 +19,7 @@ fn write(name: &str, text: &str) -> bool {
 
 /// Writes `name` through a temporary file, so a crash or a full disk halfway leaves the
 /// previous version in place instead of a truncated one.
-fn replace(dir: &std::path::Path, name: &str, text: &str) -> std::io::Result<()> {
+pub(crate) fn replace(dir: &std::path::Path, name: &str, text: &str) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let temporary = dir.join(format!("{name}.tmp"));
     fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, dir.join(name))).inspect_err(|_| {
@@ -110,6 +110,24 @@ pub struct Recent {
 
 pub fn recents() -> Vec<Recent> {
     read("recientes.json").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// One thing Miga moved to the Recycle Bin.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Moved {
+    pub path: String,
+    pub bytes: u64,
+    pub when: DateTime<Local>,
+}
+
+/// What was moved, latest first (`movidos.json`).
+pub fn moved() -> Vec<Moved> {
+    read("movidos.json").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Saves what was moved; false when the file could not be written.
+pub fn save_moved(all: &[Moved]) -> bool {
+    serde_json::to_string(all).is_ok_and(|t| write("movidos.json", &t))
 }
 
 /// Puts `path` first and keeps up to four other folders.

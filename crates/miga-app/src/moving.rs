@@ -187,6 +187,7 @@ impl Miga {
         let moved: Vec<NodeId> = s.gone.iter().map(|(id, _)| *id).collect();
         let first_error = s.failed.first().map(|(_, e)| e.clone()).unwrap_or_default();
         let skipped = s.failed.len();
+        self.remember_moved(&s);
         drop(s);
         if moved.is_empty() {
             self.status = format!("No se movieron elementos | {first_error}").into();

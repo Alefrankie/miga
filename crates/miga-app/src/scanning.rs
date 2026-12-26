@@ -74,6 +74,8 @@ impl Miga {
         self.scan_root = Some(root.clone());
         self.menu = None;
         if self.rescanning.is_none() {
+            self.lens.reset();
+            self.lens.before = None;
             self.map = None;
             self.decisions = Decisions::default();
             self.layout = None;
@@ -171,6 +173,7 @@ impl Miga {
             let _ = std::fs::write(file, line);
         }
         self.map = Some(map);
+        self.lens.before = scanned.before;
         self.decisions.usage = scanned.usage.keys().copied().collect();
         self.usage_owners = scanned.usage;
         self.thumbs.clear();
