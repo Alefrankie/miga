@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Fallo de seguridad o pérdida de archivos
+    url: https://github.com/Alefrankie/miga/security/advisories/new
+    about: Cuéntalo en privado.

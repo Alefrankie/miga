@@ -1,0 +1,30 @@
+name: Error
+description: Algo no funciona como debería
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Si el fallo puede hacer perder archivos, no lo publiques aquí. Usa «Report a vulnerability» en la pestaña Security.
+  - type: textarea
+    id: pasos
+    attributes:
+      label: Pasos para repetirlo
+      placeholder: |
+        1. Abrir Miga en una carpeta con…
+        2. Pulsar…
+    validations:
+      required: true
+  - type: textarea
+    id: resultado
+    attributes:
+      label: Qué pasó y qué esperabas
+      description: Puedes añadir capturas. Tapa los nombres de archivos que no quieras enseñar.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión de Windows y de Miga
+      placeholder: Windows 11 25H2, commit abc1234
+    validations:
+      required: true
