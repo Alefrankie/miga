@@ -7,7 +7,7 @@
 use crate::rules::{self, fold};
 use std::{
     collections::{HashMap, HashSet},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{BuildHasherDefault, DefaultHasher, Hasher},
     path::PathBuf,
 };
 
@@ -56,7 +56,7 @@ pub struct Node {
 pub struct Map {
     pub nodes: Vec<Node>,
     /// (parent, hash of folded name) → child.
-    pub(crate) index: HashMap<(u32, u64), u32>,
+    pub(crate) index: HashMap<(u32, u64), u32, BuildHasherDefault<Mixed>>,
     /// Duplicate groups: members of each, in the order the scanner reported them.
     pub groups: Vec<Vec<NodeId>>,
     /// Names of installed applications that own nodes.
@@ -72,8 +72,39 @@ pub struct Map {
 
 pub(crate) fn name_key(parent: u32, name: &str) -> (u32, u64) {
     let mut h = DefaultHasher::new();
-    fold(name).hash(&mut h);
+    let mut buffer = [0; 64];
+    match buffer.get_mut(..name.len()) {
+        // Most names: folded without allocating.
+        Some(folded) if name.is_ascii() => {
+            folded.copy_from_slice(name.as_bytes());
+            folded.make_ascii_uppercase();
+            h.write(folded);
+        }
+        _ => h.write(fold(name).as_bytes()),
+    }
     (parent, h.finish())
+}
+
+/// Hasher for [`name_key`]s, whose second half is a hash already.
+#[derive(Default)]
+pub(crate) struct Mixed(u64);
+
+impl Hasher for Mixed {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&b| self.write_u64(b.into()));
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(n.into());
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
 }
 
 /// `a` + `\` + `b`, without doubling the separator after a drive root.
@@ -157,7 +188,7 @@ impl Map {
     /// Marks `id` as a verified copy when its original is in the same duplicate group.
     pub(crate) fn check_copy(&mut self, id: NodeId, need_group: bool) {
         let n = &self.nodes[id];
-        if n.dir || !n.name.contains(' ') || (need_group && n.group.is_none()) {
+        if n.dir || (need_group && n.group.is_none()) || !rules::maybe_copy(&n.name) {
             return;
         }
         let Some(parent) = n.parent else { return };

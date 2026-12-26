@@ -5,7 +5,7 @@ use crate::{
     tree::{Map, Node, NodeId, join, name_key},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -56,6 +56,9 @@ impl Map {
         let mut dirs: Vec<_> = listing.dirs;
         // Parents before children: a folder's path is longer than its parent's.
         dirs.sort_by_key(|d| d.0.len());
+        let total = dirs.iter().map(|d| 1 + d.2.len()).sum();
+        map.nodes.reserve(total);
+        map.index.reserve(total);
         let mut by_path: HashMap<String, u32> = HashMap::with_capacity(dirs.len());
         for (path, cargo, files) in dirs {
             let parent = if rules::same(&path, root) { None } else { rules::parent(&path).and_then(|p| by_path.get(&fold(p)).copied()) };
@@ -101,15 +104,17 @@ impl Map {
         let installs: HashMap<String, &String> = ctx.installed.iter().map(|(k, v)| (fold(k), v)).collect();
         let bases: Vec<String> =
             ctx.managed.iter().filter(|m| !m.is_empty()).map(|m| fold(&format!("{}\\", m.trim_end_matches('\\')))).collect();
+        // Folders with an install or a managed root right inside. Elsewhere a file's own path
+        // decides nothing, so it is not built: there can be millions.
+        let special: HashSet<&str> = installs.keys().map(String::as_str).chain(bases.iter().map(|b| &b[..b.len() - 1])).filter_map(rules::parent).collect();
         let mut names: HashMap<&String, u32> = HashMap::new();
-        // (node, folded path, owner, under a managed root) for the parent being expanded.
         let root_path = fold(&self.root);
         let root_owner = owner_above(&self.root, &installs);
         let root_under = bases.iter().any(|b| format!("{root_path}\\") == *b || root_path.starts_with(b.as_str()));
         // (node, folded path, inherited owner, under a managed root, inside an app cache)
         let mut stack: Vec<(NodeId, String, Option<&String>, bool, bool)> = vec![(root, root_path, root_owner, root_under, false)];
         while let Some((id, path, inherited, under_parent, in_cache)) = stack.pop() {
-            let own = installs.get(&path).copied();
+            let own = if path.is_empty() { None } else { installs.get(&path).copied() };
             let owner = own.or(inherited);
             let under = under_parent || bases.iter().any(|b| b.len() == path.len() + 1 && b.starts_with(path.as_str()));
             let parent_cargo = self.parent(id).map(|p| self.nodes[p].cargo);
@@ -147,9 +152,11 @@ impl Map {
                 n.protected = !n.dir && rules::is_driver(&n.name);
                 n.app_cache = top_cache;
             }
+            let special = special.contains(path.as_str());
             for c in self.nodes[id].children.iter().rev() {
                 let c = *c as usize;
-                let child_path = join(&path, &fold(&self.nodes[c].name));
+                let n = &self.nodes[c];
+                let child_path = if n.dir || special { join(&path, &fold(&n.name)) } else { String::new() };
                 stack.push((c, child_path, owner, under, in_cache || top_cache));
             }
         }

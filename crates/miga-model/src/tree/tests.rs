@@ -189,3 +189,20 @@ proptest! {
         prop_assert_eq!(m.nodes[m.root_id.unwrap()].bytes, files.iter().map(|f| f.2).sum::<u64>());
     }
 }
+
+/// The shortcuts that avoid building a path per file change nothing that shows.
+#[test]
+fn shortcuts_keep_odd_files_right() {
+    let long = "Ñ".repeat(3) + &"x".repeat(80);
+    let mut l = Listing::default();
+    let file = |n: &str| (1, n.into());
+    l.add_text(ROOT, false, vec![file("tool.exe"), file("other.exe"), file("Año.txt"), file(&long), file("a.txt"), file("a - COPIA.txt")]);
+    // An installation can be registered as a file, not only as a folder.
+    let installed = HashMap::from([("c:\\R\\TOOL.exe".to_string(), "Tool".to_string())]);
+    let m = Map::from_listing(l, ROOT, &Context { installed: &installed, managed: &["C:\\r\\Other.EXE".into()] }, 0, 0);
+    assert_eq!(m.installation(m.get("C:\\r\\tool.exe").unwrap()), Some("Tool"));
+    assert!(node(&m, "C:\\r\\other.exe").managed);
+    assert!(!node(&m, "C:\\r\\a.txt").managed);
+    assert!(m.get("c:\\R\\AÑO.TXT").is_some() && m.get(&format!("C:\\r\\{}", long.to_lowercase())).is_some());
+    assert_eq!(node(&m, "C:\\r\\a - COPIA.txt").copy_path.as_deref(), Some("C:\\r\\a.txt"));
+}

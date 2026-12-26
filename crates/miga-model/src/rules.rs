@@ -112,6 +112,11 @@ pub(crate) fn is_cache_name(name: &str) -> bool {
     CACHE_NAMES.iter().any(|c| same(c, name))
 }
 
+/// Whether `name` can be a copy's at all, checked before building its path and matching.
+pub(crate) fn maybe_copy(name: &str) -> bool {
+    name.contains(' ') && name.as_bytes().windows(3).any(|w| w.eq_ignore_ascii_case(b"cop"))
+}
+
 /// The path the original would have when `path` is named like a Windows copy
 /// (`a - Copy.txt` gives `a.txt`), or `None`.
 ///
