@@ -12,7 +12,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// What the progress panel shows while scanning.
@@ -78,10 +78,12 @@ pub struct Scanned {
     pub usage_summary: String,
 }
 
+/// How long a check of the open programs still counts as current.
+const FRESH: Duration = Duration::from_secs(5);
+
 /// `readWindowsUsage`: every loaded executable or DLL marks its file and each folder above
 /// it that is on the map with `"{process} (PID {id})"`.
-pub fn usage(map: &Map) -> (HashMap<NodeId, Vec<String>>, String) {
-    let found = miga_platform::loaded_modules();
+fn usage(map: &Map, found: &miga_platform::Usage) -> (HashMap<NodeId, Vec<String>>, String) {
     let mut owners: HashMap<NodeId, Vec<String>> = HashMap::new();
     for p in &found.processes {
         let owner = format!("{} (PID {})", p.name, p.pid);
@@ -124,6 +126,10 @@ fn reason(e: &std::io::Error) -> String {
 
 /// Walks `root` and builds the model. Runs on a background thread.
 pub fn scan(root: &Path, shared: &Shared, installed: &HashMap<String, String>, managed: &[String]) -> Result<Scanned, String> {
+    // Checking the open programs takes about as long as walking a small folder, so both go at
+    // once. After a long walk they are checked again.
+    let started = Instant::now();
+    let programs = std::thread::spawn(miga_platform::loaded_modules);
     let w = walk(root, Some(shared)).map_err(|e| reason(&e))?;
     if shared.cancelled() {
         return Err("Análisis cancelado".into());
@@ -134,7 +140,8 @@ pub fn scan(root: &Path, shared: &Shared, installed: &HashMap<String, String>, m
     let mut map = Map::from_listing(listing, &root.display().to_string(), &ctx, w.errors, w.links);
     map.propagate(&Default::default());
     let candidates = w.sizes.into_iter().filter(|(_, p)| p.len() > 1).collect();
-    let (usage, usage_summary) = usage(&map);
+    let programs = if started.elapsed() < FRESH { programs.join().ok() } else { None };
+    let (usage, usage_summary) = usage(&map, &programs.unwrap_or_else(miga_platform::loaded_modules));
     Ok(Scanned { map, candidates, usage, usage_summary })
 }
 
