@@ -78,7 +78,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
         .child(div().absolute().left(px(20.)).right(px(20.)).top(TOP).bottom(this.lens.below()).child(map))
         .child(div().absolute().left(px(20.)).right(px(20.)).top(px(12.)).child(bar))
         .child(div().absolute().left(at.x).top(at.y).child(inspector))
-        .child(div().absolute().right(px(20.)).top(px(16.)).children(show_inspector))
+        .child(div().absolute().right(px(28.)).top(TOP + px(8.)).children(show_inspector))
         .child(div().absolute().left(px(20.)).right(px(20.)).bottom(px(16.)).child(suggest))
         .children(menu)
         .children(dialog)

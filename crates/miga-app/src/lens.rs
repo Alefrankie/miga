@@ -540,13 +540,13 @@ fn plan(this: &Miga, map: &Map, cx: &mut Cx) -> Rows {
         .child(div().flex().gap(px(6.)).children(amounts))
         .child(say(text, c).flex_1().min_w_0())
         .when(!waiting.is_empty() && this.editable(), |d| {
-            let label = if waiting.len() == 1 { "Confirmarlo" } else { "Confirmarlos" };
+            let label = if waiting.len() == 1 { "Marcarlo" } else { "Marcarlos" };
             d.child(crate::inspector::button("confirm-plan", label, true, c).on_click(cx.listener(move |this, _, _, cx| this.confirm_these(&waiting, cx))))
         });
     let rows = list.iter().take(CHIPS).map(|p| chip(map, p.id, format!("{} · {}", format::size(p.bytes), p.reason.text()), c, cx)).collect();
     let more = list.len().saturating_sub(CHIPS);
     let hint = format!(
-        "{}Confirmar no mueve nada todavía. El espacio se libera cuando vacías la Papelera de Windows.",
+        "{}Marcar no mueve nada todavía. El espacio se libera cuando vacías la Papelera de Windows.",
         if more > 0 { format!("Y {} más. ", format::count(more as u64)) } else { String::new() }
     );
     let below = (total > 0).then(|| div().flex().flex_col().gap(px(8.)).children(chips("plan-list", rows)).child(say(hint, c).text_size(px(12.))).into_any_element());
