@@ -33,7 +33,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
     let (w, h) = (f32::from(size.width) as i32, f32::from(size.height) as i32);
     let folder_bytes = map.nodes[cur].bytes;
     if folder_bytes == 0 {
-        return area.child(div().text_color(c.muted).child("Carpeta sin bytes visibles")).into_any_element();
+        return area.child(empty(map.nodes[cur].children.is_empty(), c)).into_any_element();
     }
     // The split tree depends only on the folder, so resizing keeps the same arrangement.
     if this.layout.as_ref().is_none_or(|l| l.folder != cur) && w > 0 && h > 0 {
@@ -120,7 +120,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
                 .overflow_hidden()
                 .cursor_pointer()
                 .text_color(c.tile_ink)
-                .tooltip(crate::tooltip::text(format!("{} | {}", n.name, st.label()), c))
+                .tooltip(crate::tooltip::text(about(&n.name, n.bytes, st), c))
                 .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                     this.select(id, cx);
                     if e.click_count() == 2 && dir {
@@ -194,6 +194,17 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
         .into_any_element()
 }
 
+/// What the map shows for a folder without anything to draw.
+fn empty(nothing: bool, c: Palette) -> impl IntoElement {
+    let text = if nothing { "Esta carpeta está vacía" } else { "Lo que hay aquí no ocupa espacio" };
+    div().size_full().flex().flex_col().items_center().justify_center().gap(px(10.)).text_color(c.muted).child(icon('\u{E8B7}', 40.)).child(div().text_size(px(14.)).child(text))
+}
+
+/// Tooltip of a tile: its whole name, and below its size and state.
+fn about(name: &str, bytes: u64, state: State) -> String {
+    format!("{name}\n{} · {}", format::size(bytes), state.label())
+}
+
 /// Whether a tile has room for its name.
 fn labelled(t: &Tile) -> bool {
     t.w > 58 && t.h > 29
@@ -229,7 +240,7 @@ fn specks(small: Vec<Small>, map: &Map, d: &state::Decisions, c: Palette, window
             .w(px(r.w))
             .h(px(r.h))
             .cursor_pointer()
-            .tooltip(crate::tooltip::text(format!("{} · {} | {}", n.name, format::size(n.bytes), map_state(map, s.id, d).label()), c))
+            .tooltip(crate::tooltip::text(about(&n.name, n.bytes, map_state(map, s.id, d)), c))
     });
     let small = Rc::new(small);
     let origin = Rc::new(Cell::new(Point::<Pixels>::default()));

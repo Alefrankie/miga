@@ -12,6 +12,8 @@ impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let c = self.colors;
         div()
+            // Long file names wrap instead of crossing the whole window.
+            .max_w(px(360.))
             .px(px(8.))
             .py(px(5.))
             .rounded(px(6.))
