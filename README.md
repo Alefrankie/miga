@@ -12,7 +12,7 @@ Miga enseña qué ocupa tu disco en Windows y te dice, elemento por elemento, qu
 ## Qué hace
 
 - **Mapa proporcional.** Cada bloque ocupa lo que ocupa en el disco, y el mapa se va armando mientras se analiza.
-- **Un veredicto con motivo.** «Seguro tras confirmar», «Revisar» o «Conservar», siempre con la explicación.
+- **Un veredicto con motivo.** «Revisar» o «No marcado para eliminar», siempre con la explicación. Tú decides qué marcas.
 - **Duplicados de verdad.** Los compara byte a byte, no solo por nombre o tamaño.
 - **Protege lo importante.** Reconoce las carpetas de Windows, los programas instalados y los archivos en uso.
 - **Nunca borra para siempre.** Solo mueve a la Papelera de Windows, y siempre pregunta antes.

@@ -17,16 +17,16 @@ impl Verdict {
     /// The action button's text: long confirmations become "Confirmar".
     pub fn button(&self) -> Option<&'static str> {
         self.action.map(|a| match a {
-            "Retirar mi confirmación" => "Quitar confirmación",
+            "Retirar mi confirmación" => "Quitar de la selección",
             "Conservar esta copia" | "Cambiar la copia elegida" => a,
-            _ => "Confirmar",
+            _ => "Marcar para eliminar",
         })
     }
 
     /// `Confirmar significa: «…».` when the button shortens the action.
     pub fn hint(&self) -> Option<String> {
         let (a, b) = (self.action?, self.button()?);
-        (b == "Confirmar").then(|| format!("Confirmar significa: «{a}»."))
+        (b == "Marcar para eliminar").then(|| format!("Marcar no elimina todavía. {a}."))
     }
 
     /// First sentence of the explanation, or the title.
@@ -137,10 +137,10 @@ mod tests {
             action: Some("Confirmo que puedo eliminarlo"),
             detail: "Primera frase. Segunda.\n\nMás".into(),
         };
-        assert_eq!(v.button(), Some("Confirmar"));
-        assert_eq!(v.hint().as_deref(), Some("Confirmar significa: «Confirmo que puedo eliminarlo»."));
+        assert_eq!(v.button(), Some("Marcar para eliminar"));
+        assert_eq!(v.hint().as_deref(), Some("Marcar no elimina todavía. Confirmo que puedo eliminarlo."));
         assert_eq!(v.reason(), "Primera frase.");
         let v = Verdict { action: Some("Retirar mi confirmación"), detail: "Sin punto\nresto".into(), ..v };
-        assert_eq!((v.button(), v.hint(), v.reason().as_str()), (Some("Quitar confirmación"), None, "Sin punto"));
+        assert_eq!((v.button(), v.hint(), v.reason().as_str()), (Some("Quitar de la selección"), None, "Sin punto"));
     }
 }

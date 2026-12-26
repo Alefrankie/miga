@@ -20,7 +20,7 @@ Miga shows what fills a folder as a map of proportional tiles and tells the pers
 
 Miga knows what it can safely propose for removal. Other space analyzers (WizTree, SpaceSniffer, WinDirStat) show sizes and leave the judgement to the person. Miga makes that judgement explicit and conservative:
 
-- Marks every item as safe after confirmation, review, or keep, and explains why.
+- Marks every item as marked for removal, review, or not marked, and explains why.
 - Protects what Windows uses or has installed: system folders, installed programs (from the registry), files open in running processes, links and junctions.
 - Finds duplicates verified byte by byte, not by name or size alone.
 - Recognises project artefacts that can be regenerated, such as Cargo build folders.
@@ -42,7 +42,7 @@ Miga knows what it can safely propose for removal. Other space analyzers (WizTre
 - `crates/miga-app`: the interface (GPUI), decisions and the move to the Recycle Bin. `crates/miga-platform`: the Windows calls, the only crate with `unsafe`.
 - `MIGA_DATA=<folder>` keeps settings, recent folders and fingerprints in that folder, for test runs.
 - Protection rules are product truth and must not be weakened by design work: installed locations, managed system roots, files in use, symbolic links and junctions (OneDrive cloud folders are allowed).
-- Terminology in the UI: "Seguro tras confirmar", "Revisar", "Conservar", "Mover a la Papelera".
+- Terminology in the UI: "Marcado para eliminar", "Revisar", "No marcado para eliminar", "Mover a la Papelera".
 
 ## Brand Commitments
 

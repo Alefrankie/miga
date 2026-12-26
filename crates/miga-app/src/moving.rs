@@ -20,6 +20,7 @@ pub struct Dialog {
     pub heading: String,
     pub summary: String,
     pub paths: Vec<String>,
+    pub selected: Vec<bool>,
 }
 
 /// The confirmation dialog, centred over a dimmed workspace.
@@ -57,12 +58,24 @@ pub fn render_dialog(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
         .bg(c.panel)
         .font_family("Consolas")
         .text_size(px(12.))
-        .children(d.paths.iter().map(|p| div().child(p.clone())));
+        .children(d.paths.iter().enumerate().map(|(index, p)| {
+            let selected = d.selected[index];
+            div().id(("dialog-item", index)).flex().items_center().gap(px(8.))
+                .cursor_pointer().py(px(4.))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(dialog) = &mut this.dialog {
+                        dialog.selected[index] = !dialog.selected[index];
+                        cx.notify();
+                    }
+                }))
+                .child(if selected { "☑" } else { "☐" }).child(p.clone())
+        }));
     let cancel = crate::inspector::button("dialog-cancel", "Cancelar", false, c)
         .min_w(px(90.))
         .border_color(c.accent)
         .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx)));
-    let accept = crate::inspector::button("dialog-accept", "Mover a la Papelera", false, c)
+    let count = d.selected.iter().filter(|&&selected| selected).count();
+    let accept = crate::inspector::button("dialog-accept", "Mover seleccionados a la Papelera", false, c)
         .text_color(c.danger)
         .border_color(c.danger)
         .on_click(cx.listener(|this, _, _, cx| this.accept_dialog(cx)));
@@ -81,6 +94,7 @@ pub fn render_dialog(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(header)
         .child(div().text_color(c.muted).children(d.summary.lines().map(|l| div().child(l.to_string()))))
+        .child(format!("Seleccionados para mover: {count} de {}", d.ids.len()))
         .child(paths)
         .child(div().flex().justify_end().gap(px(10.)).child(cancel).child(accept));
     Some(
@@ -119,7 +133,7 @@ impl Miga {
         }
         self.selected = Some(id);
         self.menu = None;
-        self.dialog = Some(Dialog { ids: vec![id], heading: "Mover a la Papelera".into(), summary, paths: vec![map.path(id)] });
+        self.dialog = Some(Dialog { ids: vec![id], heading: "Mover a la Papelera".into(), summary, paths: vec![map.path(id)], selected: vec![true] });
         cx.notify();
     }
 
@@ -132,8 +146,9 @@ impl Miga {
         }
         let paths = ids.iter().map(|&i| map.path(i)).collect();
         self.dialog = Some(Dialog {
-            heading: if ids.len() == 1 { "Mover 1 elemento confirmado".into() } else { format!("Mover {} elementos confirmados", ids.len()) },
-            summary: "Puedes restaurar estos elementos desde la Papelera de Windows.".into(),
+            heading: "Revisar elementos para mover".into(),
+            summary: "Desmarca los elementos que quieras conservar. Solo se moverán los marcados.".into(),
+            selected: vec![true; ids.len()],
             ids,
             paths,
         });
@@ -148,8 +163,13 @@ impl Miga {
     /// `beginRecycle`: moves the dialog's items in the background.
     pub fn accept_dialog(&mut self, cx: &mut Cx) {
         let (Some(dialog), Some(map)) = (self.dialog.take(), &self.map) else { return };
-        let items = recycle::items(map, &self.decisions, &dialog.ids, &self.file_decisions);
-        let job = Arc::new(Job { started: Instant::now(), total: items.len(), state: Mutex::new(JobState::default()), ids: dialog.ids.clone() });
+        let ids: Vec<_> = dialog.ids.into_iter().zip(dialog.selected).filter_map(|(id, selected)| selected.then_some(id)).collect();
+        if ids.is_empty() {
+            cx.notify();
+            return;
+        }
+        let items = recycle::items(map, &self.decisions, &ids, &self.file_decisions);
+        let job = Arc::new(Job { started: Instant::now(), total: items.len(), state: Mutex::new(JobState::default()), ids });
         self.recycle = Some(job.clone());
         self.status = format!("Papelera | 0 de {}", job.total).into();
         // A thread of its own: the shell's file operation needs COM initialised its own way,

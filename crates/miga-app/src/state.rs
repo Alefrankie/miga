@@ -14,9 +14,9 @@ pub enum State {
 impl State {
     pub fn label(self) -> &'static str {
         match self {
-            State::Safe => "Seguro tras confirmar",
+            State::Safe => "Marcado para eliminar",
             State::Review => "Revisar",
-            State::Keep => "Conservar",
+            State::Keep => "No marcado para eliminar",
         }
     }
 }

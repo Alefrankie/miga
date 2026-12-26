@@ -58,6 +58,13 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
     let menu = menu(this, cx);
     let dialog = crate::moving::render_dialog(this, cx);
     let drag = this.dragging.is_some().then(|| drag_listener(cx.entity()));
+    let show_inspector = this.inspector_hidden.then(|| {
+        crate::inspector::button("show-inspector", "Mostrar panel", false, this.colors)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.inspector_hidden = false;
+                cx.notify();
+            }))
+    });
     div()
         .relative()
         .size_full()
@@ -65,6 +72,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
         .children(drag)
         .child(div().absolute().left(px(20.)).right(px(20.)).top(px(16.)).bottom(px(84.)).child(map))
         .child(div().absolute().left(at.x).top(at.y).child(inspector))
+        .child(div().absolute().right(px(20.)).top(px(16.)).children(show_inspector))
         .child(div().absolute().left(px(20.)).right(px(20.)).bottom(px(16.)).child(suggest))
         .children(menu)
         .children(dialog)

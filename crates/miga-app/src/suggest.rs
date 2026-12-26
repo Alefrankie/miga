@@ -85,9 +85,9 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
     let pending = this.pending();
     let confirmed = this.confirmed_here();
     let bulk = if !pending.is_empty() {
-        Some((format!("Confirmar {} · {}", pending.len(), format::size(total(&pending))), true))
+        Some((format!("Marcar {} para eliminar · {}", pending.len(), format::size(total(&pending))), true))
     } else if !confirmed.is_empty() {
-        Some((format!("Quitar las {} confirmaciones", confirmed.len()), false))
+        Some((format!("Quitar {} de la selección", confirmed.len()), false))
     } else {
         None
     };
@@ -150,7 +150,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
                 .child(toggle),
         )
         .child(div().text_size(px(12.)).text_color(c.muted).child(
-            "Confirmar no mueve nada todavía: revisa la lista y usa \"Mover confirmados\" arriba. En duplicados se conserva la copia con el nombre más corto.",
+            "Marcar no mueve nada todavía. Revisa la selección antes de moverla. En duplicados se conserva la copia con el nombre más corto.",
         ))
         .child(div().id("suggest-rows").max_h(px(320.)).overflow_y_scroll().flex().flex_col().children(rows))
         .child(pager)
@@ -161,7 +161,7 @@ fn confirm_button(this: &Miga, id: NodeId, cx: &mut Cx) -> gpui::Stateful<gpui::
     let c: Palette = this.colors;
     let map = this.map.as_ref().unwrap();
     let safe = map_state(map, id, &this.decisions) == State::Safe;
-    let tip = if safe { "Quitar la confirmación" } else { "Confirmar que se puede mover a la Papelera" };
+    let tip = if safe { "Quitar de la selección para eliminar" } else { "Marcar para eliminar; no se mueve todavía" };
     div()
         .id(("confirm", id))
         .size(px(24.))

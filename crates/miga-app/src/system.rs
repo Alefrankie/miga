@@ -12,7 +12,9 @@ pub struct Drive {
 }
 
 pub fn drives() -> Vec<Drive> {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else {
+        return Vec::new();
+    };
     let mut out: Vec<Drive> = disks
         .iter()
         .filter(|d| d.total_space() > 0)

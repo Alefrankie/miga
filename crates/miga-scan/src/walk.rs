@@ -42,6 +42,19 @@ fn regular_file(path: PathBuf) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !is_link(&m))
 }
 
+fn is_recycle_bin(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("$Recycle.Bin"))
+        && path.parent().is_some_and(|parent| parent.parent().is_none())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn skips_only_drive_recycle_bin() {
+    assert!(is_recycle_bin(Path::new(r"C:\$RECYCLE.BIN")));
+    assert!(!is_recycle_bin(Path::new(r"C:\projects\$Recycle.Bin")));
+    assert!(Path::new(r"C:\$Recycle.Bin\user").ancestors().any(is_recycle_bin));
+}
+
 /// True for `target` folders that Cargo produced: `Cargo.toml` beside and `.rustc_info.json` inside.
 fn cargo_build(dir: &Path) -> bool {
     dir.file_name().is_some_and(|n| n == "target")
@@ -58,6 +71,9 @@ fn list(dir: &Path) -> Listing {
         Err(_) => errors += 1,
         Ok(entries) => {
             for entry in entries {
+                if entry.as_ref().is_ok_and(|entry| is_recycle_bin(&entry.path())) {
+                    continue;
+                }
                 let Ok((p, m)) = entry.and_then(|e| Ok((e.path(), e.metadata()?))) else {
                     errors += 1;
                     continue;
@@ -126,6 +142,9 @@ impl Walk {
 /// Links and reparse points are counted and skipped, never followed. With a `sink`, every
 /// directory is reported as it is read and progress about every 250 ms.
 pub fn walk(root: &Path, sink: Option<&dyn Sink>) -> io::Result<Walk> {
+    if root.ancestors().any(is_recycle_bin) {
+        return Err(io::Error::other("La Papelera de reciclaje está excluida del análisis."));
+    }
     let meta = fs::symlink_metadata(root)?;
     if !meta.is_dir() || is_link(&meta) {
         return Err(io::Error::other("Elige una carpeta normal, sin enlaces."));
