@@ -1,5 +1,6 @@
 //! Fingerprints remembered between runs in `%LOCALAPPDATA%\Miga\huellas.tsv`.
 
+use crate::only_online;
 use std::{
     collections::HashMap,
     env,
@@ -77,9 +78,14 @@ impl Cache {
         Cache { file, entries: Mutex::new(entries), changed: AtomicBool::new(false) }
     }
 
-    /// Head (`full == false`) or full fingerprint of `path`, which is `n` bytes long.
-    pub(crate) fn print(&self, path: &Path, n: u64, full: bool) -> io::Result<u64> {
-        let modified = fs::metadata(path)?.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    /// Head (`full == false`) or full fingerprint of `path`, which is `n` bytes long. `None`
+    /// for a file that is only in the cloud, which reading would download.
+    pub(crate) fn print(&self, path: &Path, n: u64, full: bool) -> io::Result<Option<u64>> {
+        let about = fs::metadata(path)?;
+        if only_online(&about) {
+            return Ok(None);
+        }
+        let modified = about.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let known = self.entries.lock().unwrap().get_mut(path).map(|e| {
             e.seen = true;
             e.clone()
@@ -91,7 +97,7 @@ impl Cache {
         // A file no longer than HEAD is hashed whole by the head pass.
         let full = full && n > HEAD;
         if let Some(v) = if full { entry.full } else { entry.head } {
-            return Ok(v);
+            return Ok(Some(v));
         }
         let value = fingerprint(path, if full { None } else { Some(HEAD) })?;
         if full {
@@ -101,7 +107,7 @@ impl Cache {
         }
         self.entries.lock().unwrap().insert(path.to_path_buf(), entry);
         self.changed.store(true, Ordering::Relaxed);
-        Ok(value)
+        Ok(Some(value))
     }
 
     /// True when an earlier run already compared `path` with `leader` byte by byte and

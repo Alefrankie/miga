@@ -50,7 +50,8 @@ fn duplicate_groups(n: u64, paths: Vec<PathBuf>, cache: &Cache, errors: &AtomicU
         let mut by_key: HashMap<u64, Vec<PathBuf>> = HashMap::new();
         for path in paths {
             match cache.print(&path, n, full) {
-                Ok(k) => by_key.entry(k).or_default().push(path),
+                Ok(Some(k)) => by_key.entry(k).or_default().push(path),
+                Ok(None) => (),
                 Err(_) => {
                     errors.fetch_add(1, Ordering::Relaxed);
                 }
@@ -184,6 +185,25 @@ mod tests {
         let (groups, failed) = verify(sizes(&files), &Cache::at(None), None);
         assert_eq!(failed, 0);
         assert_eq!(groups, vec![(50_000, vec![vec![dir.path().join("b"), dir.path().join("c")]])]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn files_only_in_the_cloud_are_not_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        // Windows only lets the sync provider set the newer marks; FILE_ATTRIBUTE_OFFLINE is
+        // the one anybody can set.
+        let files: Vec<_> = [("a", 0x1000), ("b", 0x1000), ("c", 0), ("d", 0)]
+            .map(|(n, attributes)| {
+                let p = dir.path().join(n);
+                let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).attributes(attributes).open(&p).unwrap();
+                io::Write::write_all(&mut f, &[7; 100]).unwrap();
+                (p, 100)
+            })
+            .into();
+        let (groups, failed) = verify(sizes(&files), &Cache::at(None), None);
+        assert_eq!((groups, failed), (vec![(100, vec![vec![dir.path().join("c"), dir.path().join("d")]])], 0));
     }
 
     proptest! {

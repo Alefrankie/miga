@@ -49,6 +49,20 @@ pub trait Sink: Sync {
     }
 }
 
+/// True for files whose content is only in the cloud (OneDrive and similar). Reading them
+/// downloads them, so nothing here does.
+#[cfg(windows)]
+pub fn only_online(m: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN and _RECALL_ON_DATA_ACCESS.
+    m.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+
+#[cfg(not(windows))]
+pub fn only_online(_: &Metadata) -> bool {
+    false
+}
+
 /// True for symbolic links, junctions and other reparse points, which the walk skips.
 #[cfg(windows)]
 pub fn is_link(m: &Metadata) -> bool {
