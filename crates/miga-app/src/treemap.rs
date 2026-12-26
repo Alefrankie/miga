@@ -290,6 +290,60 @@ fn specks(small: Vec<Small>, map: &Map, d: &state::Decisions, c: Palette, window
         .into_any_element()
 }
 
+/// Direction of an arrow key.
+#[derive(Clone, Copy)]
+pub enum Way {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// The tile next to `from` in the direction `way`: the closest one past that edge, and among
+/// those touching it, the one best aligned.
+fn next_tile(tiles: &[Tile], from: usize, way: Way) -> Option<usize> {
+    let a = tiles.iter().find(|t| t.index == from)?;
+    // Along the direction, and across it: gap between the tiles, then distance of centres.
+    let gap = |a0: i32, a1: i32, b0: i32, b1: i32| (b0 - a1).max(a0 - b1).max(0);
+    tiles
+        .iter()
+        .filter(|b| match way {
+            Way::Left => b.x + b.w <= a.x,
+            Way::Right => b.x >= a.x + a.w,
+            Way::Up => b.y + b.h <= a.y,
+            Way::Down => b.y >= a.y + a.h,
+        })
+        .min_by_key(|b| {
+            let (across, along) = (gap(a.x, a.x + a.w, b.x, b.x + b.w), gap(a.y, a.y + a.h, b.y, b.y + b.h));
+            let (dx, dy) = ((2 * a.x + a.w - 2 * b.x - b.w).abs(), (2 * a.y + a.h - 2 * b.y - b.h).abs());
+            match way {
+                Way::Left | Way::Right => (across + 2 * along, dy),
+                Way::Up | Way::Down => (along + 2 * across, dx),
+            }
+        })
+        .map(|t| t.index)
+}
+
+impl Miga {
+    /// Selects the neighbour of the selected tile, or the largest tile when none is.
+    pub fn select_next(&mut self, way: Way, cx: &mut Cx) {
+        let Some(layout) = &self.layout else { return };
+        let mut tiles = vec![];
+        if let Some(split) = &layout.split {
+            let size = self.map_size.get();
+            split.place(0, 0, f32::from(size.width) as i32, f32::from(size.height) as i32, &mut tiles);
+        }
+        tiles.retain(|t| t.w >= 2 && t.h >= 2);
+        let next = match layout.items.iter().position(|&i| Some(i) == self.selected) {
+            Some(from) => next_tile(&tiles, from, way),
+            None => tiles.iter().map(|t| t.index).min(),
+        };
+        if let Some(id) = next.map(|i| layout.items[i]) {
+            self.select(id, cx);
+        }
+    }
+}
+
 /// A tile being moved: blocks in the tile's color over the surface, switching off in a
 /// shuffled order as `fraction` grows, like a defragmenter clearing blocks. The blocks
 /// still waiting blink.
@@ -329,4 +383,22 @@ fn blocks_overlay(id: usize, r: Rect, fraction: f32, fill: gpui::Hsla, base: gpu
         .with_animation(("blink", id), Animation::new(Duration::from_millis(840)).repeat().with_easing(gpui::pulsating_between(0.35, 1.0)), |el, t| {
             el.opacity(t)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrows_reach_the_neighbour_on_that_side() {
+        // 0 fills the left half; 1 and 2 share the right one, with 3 beside 2.
+        let t = |index, x, y, w, h| Tile { index, x, y, w, h };
+        let tiles = [t(0, 0, 0, 50, 100), t(1, 50, 0, 50, 40), t(2, 50, 40, 25, 60), t(3, 75, 40, 25, 60)];
+        let go = |from, way| next_tile(&tiles, from, way);
+        assert_eq!(go(0, Way::Right), Some(2), "best aligned of the two that touch");
+        assert_eq!(go(2, Way::Right), Some(3));
+        assert_eq!(go(3, Way::Left), Some(2));
+        assert_eq!((go(3, Way::Up), go(2, Way::Up)), (Some(1), Some(1)));
+        assert_eq!((go(0, Way::Left), go(0, Way::Up), go(3, Way::Down)), (None, None, None));
+    }
 }

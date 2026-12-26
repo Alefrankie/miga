@@ -4,17 +4,31 @@ use crate::{
     app::{Cx, Miga, Screen},
     state::{self, State, Toggled},
     store,
+    treemap::Way,
 };
 use miga_model::{Map, NodeId};
 
 impl Miga {
-    /// Keys of the screens without a map: Tab and Shift+Tab move between controls, Escape
-    /// cancels the analysis.
+    /// Tab and Shift+Tab move between controls and Escape cancels the analysis. On the map,
+    /// arrows select tiles, Space confirms the selected one and Delete asks to move it.
     pub fn screen_key(&mut self, key: &gpui::Keystroke, window: &mut gpui::Window, cx: &mut Cx) {
         match (key.key.as_str(), self.screen) {
             ("tab", Screen::Welcome | Screen::Scanning) if key.modifiers.shift => window.focus_prev(),
             ("tab", Screen::Welcome | Screen::Scanning) => window.focus_next(),
             ("escape", Screen::Scanning) => self.cancel_scan(cx),
+            (key, Screen::Map) if self.dialog.is_none() && self.viewer.is_none() => self.map_key(key, cx),
+            _ => {}
+        }
+    }
+
+    fn map_key(&mut self, key: &str, cx: &mut Cx) {
+        match (key, self.selected) {
+            ("left", _) => self.select_next(Way::Left, cx),
+            ("right", _) => self.select_next(Way::Right, cx),
+            ("up", _) => self.select_next(Way::Up, cx),
+            ("down", _) => self.select_next(Way::Down, cx),
+            ("space", Some(id)) if Some(id) != self.current => self.confirm(id, cx),
+            ("delete", Some(id)) if Some(id) != self.current => self.request_recycle(id, cx),
             _ => {}
         }
     }
