@@ -127,12 +127,14 @@ pub fn scan(root: &Path, shared: &Shared, installed: &HashMap<String, String>, m
 }
 
 /// Verifies duplicate candidates, for [`Map::apply_duplicates`].
-pub fn duplicates(candidates: BTreeMap<u64, Vec<PathBuf>>, shared: &Shared) -> Option<Groups> {
-    let cache = Cache::load();
+/// `root` is the folder they were found in.
+pub fn duplicates(root: PathBuf, candidates: BTreeMap<u64, Vec<PathBuf>>, shared: &Shared) -> Option<Groups> {
+    let cache = Cache::at(crate::store::dir().map(|d| d.join("huellas.tsv")));
     let (groups, _failed) = verify(candidates, &cache, Some(shared));
-    // Saving checks every remembered path; do it off the result's path.
-    std::thread::spawn(move || cache.save());
-    if shared.cancelled() {
+    let cancelled = shared.cancelled();
+    // Saving writes a large file; do it off the result's path.
+    std::thread::spawn(move || cache.save((!cancelled).then_some(root.as_path())));
+    if cancelled {
         return None;
     }
     Some(groups)

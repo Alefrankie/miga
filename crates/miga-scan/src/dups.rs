@@ -114,6 +114,8 @@ pub fn verify(sizes: BTreeMap<u64, Vec<PathBuf>>, cache: &Cache, sink: Option<&d
     let done = AtomicUsize::new(0);
     let failed = AtomicU64::new(0);
     let results: Mutex<Vec<(usize, Vec<Vec<PathBuf>>)>> = Mutex::new(vec![]);
+    let waiting = std::thread::current();
+    let running = AtomicUsize::new(workers());
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers())
             .map(|_| {
@@ -128,12 +130,17 @@ pub fn verify(sizes: BTreeMap<u64, Vec<PathBuf>>, cache: &Cache, sink: Option<&d
                         results.lock().unwrap().push((i, groups));
                         done.fetch_add(paths.len(), Ordering::Relaxed);
                     }
+                    if running.fetch_sub(1, Ordering::Relaxed) == 1 {
+                        waiting.unpark();
+                    }
                 })
             })
             .collect();
         if sink.is_some() {
             while handles.iter().any(|h| !h.is_finished()) {
-                std::thread::sleep(Duration::from_millis(250));
+                // The last worker wakes this thread, so a quick check does not wait a full turn.
+                let turn = if running.load(Ordering::Relaxed) == 0 { 1 } else { 250 };
+                std::thread::park_timeout(Duration::from_millis(turn));
                 report(done.load(Ordering::Relaxed));
             }
         }

@@ -7,7 +7,10 @@ use std::{
     hash::Hasher,
     io::{self, BufRead, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::UNIX_EPOCH,
 };
 
@@ -24,6 +27,8 @@ struct Prints {
     /// Group leader this file was found identical to byte by byte, with the leader's
     /// modification time then. Any change to either file drops the match.
     twin: Option<(u128, PathBuf)>,
+    /// Checked in this run, so the file is known to exist.
+    seen: bool,
 }
 
 /// Fingerprints from earlier runs, keyed by path. Lets a second analysis of the same
@@ -31,6 +36,8 @@ struct Prints {
 pub struct Cache {
     file: Option<PathBuf>,
     entries: Mutex<HashMap<PathBuf, Prints>>,
+    /// Something was learnt since the file was read, so it is worth writing again.
+    changed: AtomicBool,
 }
 
 /// Hash of the first `limit` bytes, or of the whole file when `limit` is `None`.
@@ -67,16 +74,19 @@ impl Cache {
                 }
             }
         }
-        Cache { file, entries: Mutex::new(entries) }
+        Cache { file, entries: Mutex::new(entries), changed: AtomicBool::new(false) }
     }
 
     /// Head (`full == false`) or full fingerprint of `path`, which is `n` bytes long.
     pub(crate) fn print(&self, path: &Path, n: u64, full: bool) -> io::Result<u64> {
         let modified = fs::metadata(path)?.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let known = self.entries.lock().unwrap().get(path).cloned();
+        let known = self.entries.lock().unwrap().get_mut(path).map(|e| {
+            e.seen = true;
+            e.clone()
+        });
         let mut entry = match known {
             Some(e) if e.size == n && e.modified == modified => e,
-            _ => Prints { size: n, modified, head: None, full: None, twin: None },
+            _ => Prints { size: n, modified, head: None, full: None, twin: None, seen: true },
         };
         // A file no longer than HEAD is hashed whole by the head pass.
         let full = full && n > HEAD;
@@ -90,6 +100,7 @@ impl Cache {
             entry.head = Some(value);
         }
         self.entries.lock().unwrap().insert(path.to_path_buf(), entry);
+        self.changed.store(true, Ordering::Relaxed);
         Ok(value)
     }
 
@@ -107,12 +118,26 @@ impl Cache {
         let Some(modified) = entries.get(leader).map(|l| l.modified) else { return };
         if let Some(e) = entries.get_mut(path) {
             e.twin = Some((modified, leader.to_path_buf()));
+            self.changed.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Writes the cache back through a temporary file, dropping paths that no longer exist.
-    pub fn save(&self) {
+    /// Writes the cache back through a temporary file, when there is something new to keep.
+    ///
+    /// `verified` is the folder whose candidates were all checked in this run: what the cache
+    /// remembers inside it but was not checked is gone from the disk or no longer shares its
+    /// size with another file, so it is dropped. Asking the disk about every remembered path
+    /// instead took over a minute on a large cache, and closing Miga meanwhile lost it all.
+    pub fn save(&self, verified: Option<&Path>) {
         let Some(file) = &self.file else { return };
+        let mut entries = self.entries.lock().unwrap();
+        let before = entries.len();
+        if let Some(root) = verified {
+            entries.retain(|path, e| e.seen || !path.starts_with(root));
+        }
+        if entries.len() == before && !self.changed.load(Ordering::Relaxed) {
+            return;
+        }
         if let Some(dir) = file.parent() {
             let _ = fs::create_dir_all(dir);
         }
@@ -120,19 +145,15 @@ impl Cache {
         let written = (|| -> io::Result<()> {
             let mut out = BufWriter::new(File::create(&temporary)?);
             let hex = |v: Option<u64>| v.map_or("-".to_string(), |v| format!("{v:x}"));
-            for (path, e) in self.entries.lock().unwrap().iter() {
-                if path.exists() {
-                    let (tm, tp) = e
-                        .twin
-                        .as_ref()
-                        .map_or(("-".to_string(), String::new()), |(m, p)| (m.to_string(), p.display().to_string()));
-                    writeln!(out, "{}\t{}\t{}\t{}\t{tm}\t{tp}\t{}", e.size, e.modified, hex(e.head), hex(e.full), path.display())?;
-                }
+            for (path, e) in entries.iter() {
+                let (tm, tp) =
+                    e.twin.as_ref().map_or(("-".to_string(), String::new()), |(m, p)| (m.to_string(), p.display().to_string()));
+                writeln!(out, "{}\t{}\t{}\t{}\t{tm}\t{tp}\t{}", e.size, e.modified, hex(e.head), hex(e.full), path.display())?;
             }
             out.flush()
         })();
-        if written.is_ok() {
-            let _ = fs::rename(&temporary, file);
+        if written.is_ok() && fs::rename(&temporary, file).is_ok() {
+            self.changed.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -147,7 +168,7 @@ fn parse(line: &str) -> Option<(PathBuf, Prints)> {
     };
     let (Ok(size), Ok(modified)) = (s.parse(), m.parse()) else { return None };
     let hash = |v: &str| u64::from_str_radix(v, 16).ok();
-    Some((PathBuf::from(p), Prints { size, modified, head: hash(h), full: hash(u), twin }))
+    Some((PathBuf::from(p), Prints { size, modified, head: hash(h), full: hash(u), twin, seen: false }))
 }
 
 #[cfg(test)]
@@ -173,9 +194,32 @@ mod tests {
         let cache = Cache::at(Some(file.clone()));
         let head = cache.print(&data, 40_000, false).unwrap();
         let full = cache.print(&data, 40_000, true).unwrap();
-        cache.save();
+        cache.save(None);
         let again = Cache::at(Some(file));
         assert_eq!(again.print(&data, 40_000, false).unwrap(), head);
         assert_eq!(again.print(&data, 40_000, true).unwrap(), full);
+    }
+
+    #[test]
+    fn saving_forgets_only_what_the_verified_folder_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, root) = (dir.path().join("c.tsv"), dir.path().join("root"));
+        fs::create_dir(&root).unwrap();
+        let kept = root.join("kept");
+        fs::write(&kept, [1; 10]).unwrap();
+        let (lost, other) = (root.join("lost"), dir.path().join("root2").join("elsewhere"));
+        fs::write(&file, format!("10\t5\tff\t-\t{}\n10\t5\tff\t-\t{}\n", lost.display(), other.display())).unwrap();
+        let cache = Cache::at(Some(file.clone()));
+        cache.print(&kept, 10, false).unwrap();
+        // A cancelled run checked only part of the folder, so nothing is forgotten.
+        cache.save(None);
+        assert_eq!(fs::read_to_string(&file).unwrap().lines().count(), 3);
+        cache.save(Some(&root));
+        let again = Cache::at(Some(file.clone())).entries.into_inner().unwrap();
+        assert!(again.contains_key(&kept) && again.contains_key(&other) && !again.contains_key(&lost));
+        // Nothing new: the file is left alone.
+        fs::remove_file(&file).unwrap();
+        cache.save(Some(&root));
+        assert!(!file.exists());
     }
 }

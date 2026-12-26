@@ -225,8 +225,8 @@ impl Miga {
             return;
         }
         let work = cx.background_executor().spawn({
-            let shared = shared.clone();
-            async move { job::duplicates(candidates, &shared) }
+            let (shared, root) = (shared.clone(), self.scan_root.clone().unwrap_or_default());
+            async move { job::duplicates(root, candidates, &shared) }
         });
         let watched = shared.clone();
         cx.spawn(async move |this, cx| {

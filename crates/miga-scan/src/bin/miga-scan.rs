@@ -82,7 +82,7 @@ fn map(root: PathBuf, candidates: Option<PathBuf>) -> io::Result<()> {
         p.groups(&groups)?;
         p.line(format_args!("S\t{}\t{}", w.errors + failed, w.links))?;
         p.flush()?;
-        cache.save();
+        cache.save(Some(&root));
     }
     p.flush()
 }
@@ -105,7 +105,7 @@ fn dups(file: PathBuf) -> io::Result<()> {
     p.groups(&groups)?;
     p.line(format_args!("E\t{failed}"))?;
     p.flush()?;
-    cache.save();
+    cache.save(None);
     Ok(())
 }
 
@@ -128,7 +128,7 @@ fn report(root: PathBuf) -> io::Result<()> {
     println!("\nDuplicados fuera de esas compilaciones (comparación byte a byte):");
     let cache = Cache::load();
     let (groups, failed) = verify(w.sizes, &cache, None);
-    cache.save();
+    cache.save(Some(&root));
     for (n, groups) in &groups {
         for group in groups {
             println!(
