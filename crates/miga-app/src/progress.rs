@@ -5,8 +5,9 @@ use crate::{
     app::{Cx, Miga, icon, strong},
     format,
     theme::{DISPLAY_FONT, Palette},
+    tooltip::lines,
 };
-use gpui::{Animation, AnimationExt, FontWeight, IntoElement, Pixels, Size, Window, canvas, div, prelude::*, px, relative};
+use gpui::{Animation, AnimationExt, FontWeight, IntoElement, Pixels, Size, Window, canvas, div, prelude::*, px};
 use miga_model::layout::{Split, Tile};
 use std::{
     cell::Cell,
@@ -20,19 +21,17 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
     let Some(job) = &this.job else { return div() };
     let live = job.live.lock().unwrap();
     let took = job.started.elapsed();
-    let (phase, remaining, meter, step) = if live.building {
-        ("Preparando el mapa…".to_string(), String::new(), None, 1)
+    let (phase, remaining, step) = if live.building {
+        ("Preparando el mapa…", String::new(), 1)
     } else if live.files == 0 {
-        ("Explorando la carpeta…".into(), "Descubriendo archivos. El total aún es desconocido.".into(), None, 0)
+        ("Explorando la carpeta…", "Descubriendo archivos. El total aún es desconocido.".into(), 0)
     } else {
         (
-            "Mirando lo que hay…".into(),
+            "Mirando lo que hay…",
             format!("{} archivos · {} · {}", format::count(live.files), format::size(live.total), format::elapsed(took)),
-            None,
             0,
         )
     };
-    let meter: Option<f32> = meter;
     let mut parts: Vec<(String, bool, u64)> = live.parts.iter().map(|(n, (d, b))| (n.clone(), *d, *b)).collect();
     parts.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     let mut builds: Vec<(String, u64)> = live
@@ -57,9 +56,8 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
         .child(div().w(px(22.)).h(px(1.)).bg(c.line))
         .child(step_dot("Preparar el mapa", 1, step, c));
     // Unknown total: a 160 px glow slides across the track every 1.6 s.
-    let bar = div().relative().h(px(6.)).rounded(px(3.)).bg(c.line).overflow_hidden().child(match meter {
-        Some(f) => div().h_full().w(relative(f)).bg(c.accent).into_any_element(),
-        None => div()
+    let bar = div().relative().h(px(6.)).rounded(px(3.)).bg(c.line).overflow_hidden().child(
+        div()
             .absolute()
             .top_0()
             .h_full()
@@ -71,9 +69,8 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
             ))
             .with_animation("glow", Animation::new(Duration::from_millis(1600)).repeat().with_easing(gpui::ease_in_out), |el, t| {
                 el.left(px(-160. + 492. * t))
-            })
-            .into_any_element(),
-    });
+            }),
+    );
     let card = div()
         .flex()
         .flex_col()
@@ -86,7 +83,7 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(c.muted).child(folder))
+                .child(lines(div().flex_1().min_w_0().text_size(px(12.)).text_color(c.muted), 1).child(folder))
                 .child(
                     div()
                         .id("cancel")
@@ -97,6 +94,8 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
                         .border_color(c.line)
                         .cursor_pointer()
                         .hover(|s| s.bg(c.hover))
+                        .tab_index(0)
+                        .focus(|s| s.border_color(c.accent))
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_scan(cx)))
                         .child("Cancelar"),
                 ),
@@ -151,7 +150,7 @@ fn finding(glyph: char, title: String, subtitle: String, bytes: u64, c: Palette)
         .child(
             div().size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).bg(c.soft).text_color(c.accent).child(icon(glyph, 14.)),
         )
-        .child(div().flex_1().min_w_0().child(div().text_size(px(14.)).truncate().child(title)).child(div().text_size(px(12.)).text_color(c.muted).child(subtitle)))
+        .child(div().flex_1().min_w_0().child(lines(div().text_size(px(14.)), 1).child(title)).child(div().text_size(px(12.)).text_color(c.muted).child(subtitle)))
         .child(strong(format::size(bytes), 14.))
 }
 
@@ -194,7 +193,7 @@ fn live_map(
             .overflow_hidden()
             .bg(if *dir { c.keep } else { c.line });
         if t.w > 70 && t.h > 26 {
-            let mut label = div().px(px(10.)).pt(px(8.)).child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(12.)).truncate().child(name.clone()));
+            let mut label = div().px(px(10.)).pt(px(8.)).child(lines(div().font_weight(FontWeight::SEMIBOLD).text_size(px(12.)), 1).child(name.clone()));
             if t.h > 44 {
                 label = label.child(div().text_size(px(12.)).text_color(c.muted).child(format::size(*bytes)));
             }

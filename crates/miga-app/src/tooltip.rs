@@ -1,4 +1,4 @@
-//! Plain text tooltips.
+//! Plain text tooltips, and text cut with an ellipsis.
 
 use crate::theme::Palette;
 use gpui::{AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
@@ -23,6 +23,12 @@ impl Render for Tip {
             .shadow_md()
             .child(self.text.clone())
     }
+}
+
+/// Text of at most `n` lines, cut with an ellipsis. GPUI's `truncate` measures a line that does
+/// not wrap only once, before its width is known, and then cuts it without the ellipsis.
+pub fn lines(d: gpui::Div, n: usize) -> gpui::Div {
+    d.overflow_hidden().text_ellipsis().line_clamp(n)
 }
 
 /// Builder for `.tooltip(...)`.

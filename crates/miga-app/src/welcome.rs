@@ -10,7 +10,9 @@ use std::{f32::consts::TAU, path::PathBuf};
 
 pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     let c = this.colors;
-    let mut left = div().flex().flex_col().flex_1().min_w_0().gap(px(12.));
+    // Side by side when both fit; in a narrow window the recent folders go below. Growing a
+    // thousand times faster, this column takes the free space of a shared row.
+    let mut left = grow(div().flex().flex_col().min_w_0().gap(px(12.)).flex_basis(px(600.)), 1000.);
     if let Some(map) = &this.map
         && this.screen != crate::app::Screen::Scanning
         && let Some(cur) = this.current
@@ -23,7 +25,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                 .child(
                     div()
                         .flex_1()
-                        .child(strong(format!("Seguir con {}", n.name), 15.))
+                        .min_w_0()
+                        .child(crate::tooltip::lines(strong(format!("Seguir con {}", n.name), 15.), 1))
                         .child(muted(format!("{} · el mapa sigue abierto, sin volver a analizar", format::size(n.bytes)), c)),
                 )
                 .child(icon('\u{E72A}', 14.).text_color(c.accent)),
@@ -71,7 +74,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                 .tooltip(crate::tooltip::text(p.path.display().to_string(), c))
                 .on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(path.clone(), cx)))
                 .child(badge(p.glyph, c))
-                .child(div().flex_1().min_w_0().child(strong(p.name, 15.).whitespace_nowrap()).child(muted(p.subtitle.clone(), c).truncate())),
+                .child(div().flex_1().min_w_0().child(strong(p.name, 15.).whitespace_nowrap()).child(crate::tooltip::lines(muted(p.subtitle.clone(), c), 2))),
         );
     }
     grid = grid.child(
@@ -89,7 +92,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
             .child("¿Por dónde empezamos?"),
     );
     left = left.child(grid);
-    let body = div().flex().gap(px(24.)).items_start().child(left).child(recents(this, cx));
+    let body = div().flex().flex_wrap().gap(px(24.)).items_start().child(left).child(recents(this, cx));
     div().id("welcome").size_full().overflow_y_scroll().child(
         div()
             .max_w(px(1240.))
@@ -115,7 +118,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
 fn recents(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     let c = this.colors;
     let now = chrono::Local::now();
-    let mut list = div().w(px(270.)).flex().flex_col().gap(px(2.)).p(px(14.)).rounded(px(16.)).bg(c.panel);
+    let mut list = grow(div().flex_basis(px(270.)), 1.).flex().flex_col().gap(px(2.)).p(px(14.)).rounded(px(16.)).bg(c.panel);
     if this.recents.is_empty() {
         return list.invisible();
     }
@@ -133,23 +136,32 @@ fn recents(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .p(px(10.))
+                .p(px(8.))
                 .rounded(px(10.))
+                .border_2()
+                .border_color(gpui::transparent_black())
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
+                .tab_index(0)
+                .focus(|s| s.border_color(c.accent))
                 .tooltip(crate::tooltip::text(format!("Volver a analizar {}", r.path), c))
                 .on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(path.clone(), cx)))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_size(px(14.)).truncate().child(name))
+                        .child(crate::tooltip::lines(div().text_size(px(14.)), 1).child(name))
                         .child(muted(format::when(r.when, now), c)),
                 )
                 .child(div().text_color(c.muted).child(format::size(r.bytes))),
         );
     }
     list
+}
+
+fn grow(mut d: gpui::Div, share: f32) -> gpui::Div {
+    d.style().flex_grow = Some(share);
+    d
 }
 
 fn card(id: impl Into<gpui::ElementId>, c: Palette) -> gpui::Stateful<gpui::Div> {
@@ -165,19 +177,25 @@ fn card(id: impl Into<gpui::ElementId>, c: Palette) -> gpui::Stateful<gpui::Div>
         .border_color(c.line)
         .cursor_pointer()
         .hover(|s| s.border_color(c.muted).shadow_md())
+        .tab_index(0)
+        .focus(|s| s.border_color(c.accent))
 }
 
 fn primary(id: impl Into<gpui::ElementId>, text: &'static str, c: Palette) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .px(px(20.))
-        .py(px(11.))
+        .px(px(18.))
+        .py(px(9.))
         .rounded(px(10.))
+        .border_2()
+        .border_color(c.accent)
         .bg(c.accent)
         .text_color(c.on_accent)
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|s| s.opacity(0.9))
+        .tab_index(0)
+        .focus(|s| s.border_color(c.ink))
         .child(text)
 }
 

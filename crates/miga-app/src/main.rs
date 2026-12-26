@@ -52,6 +52,21 @@ fn main() {
                     }
                     miga
                 });
+                // Tab walks the controls of the welcome and progress screens; Enter or Space press
+                // them. The focused control disappears with its screen, so focus goes back to the
+                // root, which handles the map's keys.
+                let keyed = view.clone();
+                cx.observe_keystrokes(move |e, window, cx| keyed.update(cx, |m, cx| m.screen_key(&e.keystroke, window, cx))).detach();
+                let mut shown = view.read(cx).screen;
+                window
+                    .observe(&view, cx, move |view, window, cx| {
+                        let m = view.read(cx);
+                        if m.screen != shown {
+                            shown = m.screen;
+                            window.focus(&m.focus);
+                        }
+                    })
+                    .detach();
                 // Closing waits while items are being moved to the Recycle Bin.
                 let watched = view.clone();
                 window.on_window_should_close(cx, move |_, cx| {

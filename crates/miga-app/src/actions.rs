@@ -1,13 +1,24 @@
 //! What the user can do on the map: confirm, confirm in bulk, open in Explorer.
 
 use crate::{
-    app::{Cx, Miga},
+    app::{Cx, Miga, Screen},
     state::{self, State, Toggled},
     store,
 };
 use miga_model::NodeId;
 
 impl Miga {
+    /// Keys of the screens without a map: Tab and Shift+Tab move between controls, Escape
+    /// cancels the analysis.
+    pub fn screen_key(&mut self, key: &gpui::Keystroke, window: &mut gpui::Window, cx: &mut Cx) {
+        match (key.key.as_str(), self.screen) {
+            ("tab", Screen::Welcome | Screen::Scanning) if key.modifiers.shift => window.focus_prev(),
+            ("tab", Screen::Welcome | Screen::Scanning) => window.focus_next(),
+            ("escape", Screen::Scanning) => self.cancel_scan(cx),
+            _ => {}
+        }
+    }
+
     pub fn select(&mut self, id: NodeId, cx: &mut Cx) {
         self.selected = Some(id);
         self.menu = None;
