@@ -74,7 +74,7 @@ pub struct Scanned {
     pub candidates: BTreeMap<u64, Vec<PathBuf>>,
     /// Nodes Windows has in use, with the processes using them.
     pub usage: HashMap<NodeId, Vec<String>>,
-    /// `Uso de Windows: …` for the status line.
+    /// How many running programs were checked, for the status line.
     pub usage_summary: String,
 }
 
@@ -106,13 +106,25 @@ pub fn usage(map: &Map) -> (HashMap<NodeId, Vec<String>>, String) {
             }
         }
     }
-    let summary = format!("Uso de Windows: {} procesos consultados, {} no accesibles", found.readable, found.unavailable);
+    let mut summary = crate::format::plural(found.readable as u64, "programa abierto comprobado", "programas abiertos comprobados");
+    if found.unavailable > 0 {
+        summary += &format!(" ({} sin acceso)", crate::format::count(found.unavailable as u64));
+    }
     (owners, summary)
+}
+
+/// Why a folder could not be read, in words the user can act on.
+fn reason(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "Windows no te da permiso para leerla. Prueba con una carpeta de dentro o con otra.".into(),
+        std::io::ErrorKind::NotFound => "Ya no está en su sitio. Puede que la hayas movido o borrado.".into(),
+        _ => e.to_string(),
+    }
 }
 
 /// Walks `root` and builds the model. Runs on a background thread.
 pub fn scan(root: &Path, shared: &Shared, installed: &HashMap<String, String>, managed: &[String]) -> Result<Scanned, String> {
-    let w = walk(root, Some(shared)).map_err(|e| e.to_string())?;
+    let w = walk(root, Some(shared)).map_err(|e| reason(&e))?;
     if shared.cancelled() {
         return Err("Análisis cancelado".into());
     }
@@ -138,4 +150,14 @@ pub fn duplicates(root: PathBuf, candidates: BTreeMap<u64, Vec<PathBuf>>, shared
         return None;
     }
     Some(groups)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_missing_folder_is_explained_without_codes() {
+        let e = miga_scan::walk(std::path::Path::new("C:\\miga no existe"), None).unwrap_err();
+        let text = super::reason(&e);
+        assert!(text.starts_with("Ya no está") && !text.contains("os error"), "{text}");
+    }
 }
