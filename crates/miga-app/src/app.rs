@@ -71,6 +71,7 @@ pub struct Miga {
     pub tab: Tab,
     /// Inspector offset from its default corner, when the user moved it.
     pub inspector_at: Option<Point<Pixels>>,
+    pub inspector_hidden: bool,
     pub dragging: Option<Point<Pixels>>,
     pub suggest_open: bool,
     pub suggest_page: usize,
@@ -146,6 +147,7 @@ impl Miga {
             live_tweens: crate::anim::Tweens::new(Duration::from_millis(420), Duration::from_millis(300)),
             tab: Tab::Summary,
             inspector_at: store::inspector().map(|(l, t)| gpui::point(px(l), px(t))),
+            inspector_hidden: false,
             dragging: None,
             suggest_open: false,
             suggest_page: 0,

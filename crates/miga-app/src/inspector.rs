@@ -13,6 +13,9 @@ use gpui::{ClickEvent, FontWeight, IntoElement, KeyDownEvent, MouseButton, Mouse
 pub const WIDTH: f32 = 360.;
 
 pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
+    if this.inspector_hidden {
+        return div().into_any_element();
+    }
     let c = this.colors;
     let (Some(map), Some(cur), Some(id)) = (&this.map, this.current, this.selected) else { return div().into_any_element() };
     let n = &map.nodes[id];
@@ -174,7 +177,7 @@ fn grip(this: &Miga, c: Palette, cx: &mut Cx) -> impl IntoElement {
             MouseButton::Left,
             cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 window.focus(&this.grip_focus);
-                let at = this.inspector_origin();
+                let at = this.clamp_inspector(this.inspector_origin());
                 this.dragging = Some(e.position - at);
                 cx.notify();
             }),
@@ -187,7 +190,31 @@ fn grip(this: &Miga, c: Palette, cx: &mut Cx) -> impl IntoElement {
                 cx.notify();
             }
         }))
+        .relative()
         .child(div().w(px(36.)).h(px(4.)).rounded(px(2.)).bg(c.line))
+        .child(
+            div()
+                .id("close-inspector")
+                .absolute()
+                .right(px(8.))
+                .top(px(2.))
+                .px(px(6.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .text_size(px(13.))
+                .text_color(c.muted)
+                .cursor_pointer()
+                .hover(|s| s.text_color(c.ink).bg(c.line))
+                .tooltip(crate::tooltip::text("Ocultar panel", c))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.inspector_hidden = true;
+                    this.dragging = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child("×"),
+        )
 }
 
 /// What the Resumen tab shows about one node, worked out once per selection: it reads the

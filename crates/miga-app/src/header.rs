@@ -46,9 +46,9 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     let (ids, bytes) = this.bulk_selection();
     let enabled = this.editable() && !ids.is_empty();
     let label = match ids.len() {
-        0 => "Mover confirmados a la Papelera".to_string(),
-        1 => format!("Mover 1 confirmado · {}", format::size(bytes)),
-        n => format!("Mover {n} confirmados · {}", format::size(bytes)),
+        0 => "Mover seleccionados a la Papelera".to_string(),
+        1 => format!("Revisar 1 seleccionado · {}", format::size(bytes)),
+        n => format!("Revisar {n} seleccionados · {}", format::size(bytes)),
     };
     let bulk = div()
         .id("bulk-recycle")
