@@ -60,6 +60,8 @@ impl Miga {
             cx.notify();
             return;
         }
+        // The user asked for another folder: a silent rescan still running no longer matters.
+        self.rescanning = None;
         self.start_scan(path, cx);
     }
 
