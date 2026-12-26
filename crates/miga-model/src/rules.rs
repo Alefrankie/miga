@@ -6,9 +6,10 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// ` - Copy`, ` Copy (2)`, `- Copy - Copy`… at the end of a file stem.
+/// ` - Copy`, ` Copy (2)`, `- Copy - Copy`… at the end of a file stem, and ` - copia (2)`
+/// from Windows in Spanish. "copia" needs the dash: it is also an ordinary last word.
 static COPY_SUFFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:(?:\s+-\s+|\s+)Copy(?:\s*\(\d+\))?)+$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)(?:(?:(?:\s+-\s+|\s+)Copy|\s+-\s+copia)(?:\s*\(\d+\))?)+$").unwrap());
 
 /// Chromium and Electron cache folders that apps rebuild on their own.
 const CACHE_NAMES: [&str; 18] = [
@@ -117,6 +118,8 @@ pub(crate) fn is_cache_name(name: &str) -> bool {
 /// ```
 /// use miga_model::rules::original_copy_path;
 /// assert_eq!(original_copy_path("C:\\x\\a - Copy (2).txt").as_deref(), Some("C:\\x\\a.txt"));
+/// assert_eq!(original_copy_path("C:\\x\\a - copia (2).txt").as_deref(), Some("C:\\x\\a.txt"));
+/// assert_eq!(original_copy_path("C:\\x\\mi copia.txt"), None);
 /// assert_eq!(original_copy_path("C:\\x\\a.txt"), None);
 /// ```
 pub fn original_copy_path(path: &str) -> Option<String> {
