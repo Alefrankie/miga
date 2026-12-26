@@ -14,12 +14,24 @@ use trash::{TrashItem, os_limited};
 /// How many are remembered.
 const LIMIT: usize = 200;
 
+/// `path` as Windows writes it, from its folder, since what it names has just left.
+fn real(path: &str) -> String {
+    let path = Path::new(path);
+    let whole = path.parent().and_then(|p| p.canonicalize().ok()).zip(path.file_name()).map(|(p, name)| p.join(name));
+    let text = whole.as_deref().unwrap_or(path).to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").map_or(text.clone(), String::from)
+}
+
 /// The item of the bin that is `moved`. The bin can hold several from the same path, and only
 /// the one that arrived when Miga moved it will do.
 fn pick<'a>(bin: &'a [TrashItem], moved: &Moved) -> Option<&'a TrashItem> {
     let apart = |i: &TrashItem| (i.time_deleted - moved.when.timestamp()).abs();
     bin.iter()
-        .filter(|i| same(&i.original_path().to_string_lossy(), &moved.path) && apart(i) <= TimeDelta::minutes(2).num_seconds())
+        .filter(|i| {
+            let path = i.original_path();
+            let path = path.to_string_lossy();
+            (same(&path, &moved.path) || same(&path, &moved.real)) && apart(i) <= TimeDelta::minutes(2).num_seconds()
+        })
         .min_by_key(|i| apart(i))
 }
 
@@ -54,10 +66,9 @@ impl Miga {
     pub fn remember_moved(&mut self, job: &JobState) {
         let Some(map) = &self.map else { return };
         let now = Local::now();
-        let moved = job.gone.iter().map(|&(id, at)| Moved {
-            path: map.path(id),
-            bytes: map.nodes[id].bytes,
-            when: now - TimeDelta::from_std(at.elapsed()).unwrap_or_default(),
+        let moved = job.gone.iter().map(|&(id, at)| {
+            let path = map.path(id);
+            Moved { real: real(&path), path, bytes: map.nodes[id].bytes, when: now - TimeDelta::from_std(at.elapsed()).unwrap_or_default() }
         });
         let mut all: Vec<Moved> = moved.collect();
         self.lens.just_moved = all.len().min(LIMIT);
@@ -146,7 +157,7 @@ mod tests {
 
     #[test]
     fn only_what_miga_moved_comes_back() {
-        let moved = Moved { path: "C:\\R\\A.txt".into(), bytes: 1, when: Local::now() };
+        let moved = Moved { path: "C:\\R\\A.txt".into(), real: String::new(), bytes: 1, when: Local::now() };
         let at = moved.when.timestamp();
         let bin = [item("de otro día", at - 90_000), item("suyo", at - 1), item("de después", at + 600)];
         assert_eq!(pick(&bin, &moved).unwrap().id, "suyo");
@@ -164,10 +175,11 @@ mod tests {
         if trash::delete(&file).is_err() {
             return; // No Recycle Bin on this machine, such as some test servers.
         }
-        let moved = Moved { path: file.to_string_lossy().into_owned(), bytes: 4, when: Local::now() };
+        let path = file.to_string_lossy().into_owned();
+        let moved = Moved { real: real(&path), path, bytes: 4, when: Local::now() };
         let bin = os_limited::list().unwrap();
         std::fs::write(&file, "otro").unwrap();
-        assert!(put_back(&bin, &moved).unwrap_err().contains("ese nombre"));
+        assert_eq!(put_back(&bin, &moved), Err("Ya hay algo con ese nombre en su sitio.".into()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "otro");
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(put_back(&bin, &moved), Ok(()), "also when its folder is gone");

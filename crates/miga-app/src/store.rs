@@ -116,6 +116,10 @@ pub fn recents() -> Vec<Recent> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Moved {
     pub path: String,
+    /// The same place as Windows writes it, which is how the bin remembers it: without short
+    /// names (`RUNNER~1`) or drives that stand for a folder.
+    #[serde(default)]
+    pub real: String,
     pub bytes: u64,
     pub when: DateTime<Local>,
 }
