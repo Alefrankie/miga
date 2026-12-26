@@ -14,8 +14,12 @@ impl Miga {
     /// arrows select tiles, Space confirms the selected one and Delete asks to move it.
     pub fn screen_key(&mut self, key: &gpui::Keystroke, window: &mut gpui::Window, cx: &mut Cx) {
         match (key.key.as_str(), self.screen) {
-            ("tab", Screen::Welcome | Screen::Scanning) if key.modifiers.shift => window.focus_prev(),
-            ("tab", Screen::Welcome | Screen::Scanning) => window.focus_next(),
+            ("tab", Screen::Welcome | Screen::Scanning) => {
+                if key.modifiers.shift { window.focus_prev() } else { window.focus_next() }
+                if self.screen == Screen::Welcome {
+                    crate::welcome::reveal_focus(cx);
+                }
+            }
             ("escape", Screen::Scanning) => self.cancel_scan(cx),
             (key, Screen::Map) if self.dialog.is_none() && self.viewer.is_none() => self.map_key(key, cx),
             _ => {}

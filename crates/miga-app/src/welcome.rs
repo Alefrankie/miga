@@ -5,8 +5,72 @@ use crate::{
     format,
     theme::{DISPLAY_FONT, Palette},
 };
-use gpui::{Bounds, FontWeight, Hsla, IntoElement, PathBuilder, Pixels, canvas, div, point, prelude::*, px};
+use gpui::{
+    App, Bounds, ElementId, FocusHandle, FontWeight, Global, Hsla, IntoElement, PathBuilder, Pixels, ScrollHandle, Stateful, Window, canvas, div, point, prelude::*, px,
+};
 use std::{f32::consts::TAU, path::PathBuf};
+
+/// The scroll of this screen, and whether Tab just moved the focus and it must be seen.
+#[derive(Default)]
+struct Scroll {
+    handle: ScrollHandle,
+    reveal: bool,
+}
+
+impl Global for Scroll {}
+
+/// Asks the screen to scroll to the focused control, after Tab moved the focus.
+pub fn reveal_focus(cx: &mut App) {
+    cx.default_global::<Scroll>().reveal = true;
+}
+
+/// How far to scroll so that `top..bottom` is seen inside `from..to`, or `None` if it already is.
+fn shift(top: f32, bottom: f32, from: f32, to: f32) -> Option<f32> {
+    const AIR: f32 = 24.0;
+    if top < from + AIR {
+        Some(from + AIR - top)
+    } else if bottom > to - AIR {
+        // Of a control taller than the window, the top matters more.
+        Some((to - AIR - bottom).max(from + AIR - top))
+    } else {
+        None
+    }
+}
+
+/// A control Tab reaches, which scrolls into view when it does.
+#[derive(IntoElement)]
+struct Stop {
+    key: ElementId,
+    control: Stateful<gpui::Div>,
+}
+
+impl RenderOnce for Stop {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus: FocusHandle = window.use_keyed_state(self.key, cx, |_, cx| cx.focus_handle().tab_stop(true).tab_index(0)).read(cx).clone();
+        let mine = focus.clone();
+        let reveal = canvas(
+            move |bounds, window, cx| {
+                if !cx.default_global::<Scroll>().reveal || !mine.is_focused(window) {
+                    return;
+                }
+                let scroll = cx.default_global::<Scroll>();
+                scroll.reveal = false;
+                let (view, offset) = (scroll.handle.bounds(), scroll.handle.offset());
+                if let Some(by) = shift(bounds.top().into(), bounds.bottom().into(), view.top().into(), view.bottom().into()) {
+                    scroll.handle.set_offset(point(offset.x, offset.y + px(by)));
+                    // This frame is already laid out.
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        );
+        self.control.relative().track_focus(&focus).child(reveal.absolute().inset_0())
+    }
+}
+
+fn stop(key: impl Into<ElementId>, control: Stateful<gpui::Div>) -> Stop {
+    Stop { key: key.into(), control }
+}
 
 pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     let c = this.colors;
@@ -18,7 +82,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
         && let Some(cur) = this.current
     {
         let n = &map.nodes[cur];
-        left = left.child(
+        left = left.child(stop(
+            "resume",
             card("resume", c)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_map(Some(cur), cx)))
                 .child(badge('\u{E8B7}', c))
@@ -30,7 +95,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                         .child(muted(format!("{} · el mapa sigue abierto, sin volver a analizar", format::size(n.bytes)), c)),
                 )
                 .child(icon('\u{E72A}', 14.).text_color(c.accent)),
-        );
+        ));
     }
     for (i, d) in this.drives.iter().enumerate() {
         let root = d.root.clone();
@@ -63,26 +128,31 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                 .shadow_sm()
                 .child(donut(used, c))
                 .child(text)
-                .child(primary(("drive", i), label, c).on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(root.clone(), cx)))),
+                .child(stop(
+                    ("drive", i),
+                    primary(("drive", i), label, c).on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(root.clone(), cx))),
+                )),
         );
     }
     let mut grid = div().grid().grid_cols(3).gap(px(14.));
     for (i, p) in this.places.iter().enumerate() {
         let path = p.path.clone();
-        grid = grid.child(
+        grid = grid.child(stop(
+            ("place", i),
             card(("place", i), c)
                 .tooltip(crate::tooltip::text(p.path.display().to_string(), c))
                 .on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(path.clone(), cx)))
                 .child(badge(p.glyph, c))
                 .child(div().flex_1().min_w_0().child(strong(p.name, 15.).whitespace_nowrap()).child(crate::tooltip::lines(muted(p.subtitle.clone(), c), 2))),
-        );
+        ));
     }
-    grid = grid.child(
+    grid = grid.child(stop(
+        "other",
         card("other", c)
             .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx)))
             .child(badge('\u{E8B7}', c))
             .child(strong("Otra carpeta…", 15.)),
-    );
+    ));
     left = left.child(
         div()
             .mt(px(14.))
@@ -92,8 +162,9 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
             .child("¿Por dónde empezamos?"),
     );
     left = left.child(grid);
-    let body = div().flex().flex_wrap().gap(px(24.)).items_start().child(left).child(recents(this, cx));
-    div().id("welcome").size_full().overflow_y_scroll().child(
+    let body = div().flex().flex_wrap().gap(px(24.)).items_start().child(left).children(recents(this, cx));
+    let scroll = cx.default_global::<Scroll>().handle.clone();
+    div().id("welcome").size_full().overflow_y_scroll().track_scroll(&scroll).child(
         div()
             .max_w(px(1240.))
             .mx_auto()
@@ -115,13 +186,14 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     )
 }
 
-fn recents(this: &Miga, cx: &mut Cx) -> impl IntoElement {
+/// The last folders analysed, or nothing on the first run, when the rest takes all the width.
+fn recents(this: &Miga, cx: &mut Cx) -> Option<impl IntoElement> {
+    if this.recents.is_empty() {
+        return None;
+    }
     let c = this.colors;
     let now = chrono::Local::now();
     let mut list = grow(div().flex_basis(px(270.)), 1.).flex().flex_col().gap(px(2.)).p(px(14.)).rounded(px(16.)).bg(c.panel);
-    if this.recents.is_empty() {
-        return list.invisible();
-    }
     list = list.child(strong("Recientes", 14.).px(px(10.)).pb(px(6.)));
     for (i, r) in this.recents.iter().take(5).enumerate() {
         let path = PathBuf::from(&r.path);
@@ -130,7 +202,8 @@ fn recents(this: &Miga, cx: &mut Cx) -> impl IntoElement {
         } else {
             r.path.clone()
         };
-        list = list.child(
+        list = list.child(stop(
+            ("recent", i),
             div()
                 .id(("recent", i))
                 .flex()
@@ -142,7 +215,6 @@ fn recents(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                 .border_color(gpui::transparent_black())
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
-                .tab_index(0)
                 .focus(|s| s.border_color(c.accent))
                 .tooltip(crate::tooltip::text(format!("Volver a analizar {}", r.path), c))
                 .on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(path.clone(), cx)))
@@ -154,9 +226,9 @@ fn recents(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                         .child(muted(format::when(r.when, now), c)),
                 )
                 .child(div().text_color(c.muted).child(format::size(r.bytes))),
-        );
+        ));
     }
-    list
+    Some(list)
 }
 
 fn grow(mut d: gpui::Div, share: f32) -> gpui::Div {
@@ -177,7 +249,6 @@ fn card(id: impl Into<gpui::ElementId>, c: Palette) -> gpui::Stateful<gpui::Div>
         .border_color(c.line)
         .cursor_pointer()
         .hover(|s| s.border_color(c.muted).shadow_md())
-        .tab_index(0)
         .focus(|s| s.border_color(c.accent))
 }
 
@@ -194,7 +265,6 @@ fn primary(id: impl Into<gpui::ElementId>, text: &'static str, c: Palette) -> gp
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|s| s.opacity(0.9))
-        .tab_index(0)
         .focus(|s| s.border_color(c.ink))
         .child(text)
 }
@@ -236,4 +306,17 @@ fn donut(used: f32, c: Palette) -> impl IntoElement {
     )
     .size(px(76.))
     .flex_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shift;
+
+    #[test]
+    fn the_focused_control_ends_up_in_view() {
+        assert_eq!(shift(200., 260., 100., 500.), None);
+        assert_eq!(shift(480., 560., 100., 500.), Some(-84.), "below");
+        assert_eq!(shift(20., 80., 100., 500.), Some(104.), "above");
+        assert_eq!(shift(480., 1200., 100., 500.), Some(-356.), "taller than the window: its top");
+    }
 }
