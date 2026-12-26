@@ -82,12 +82,15 @@ pub fn render(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
             .inset_0()
             .bg(rgba(0x0A0C10EB))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
-                let up = match e.delta {
-                    ScrollDelta::Pixels(p) => p.y > px(0.),
-                    ScrollDelta::Lines(l) => l.y > 0.,
+                let turn = match e.delta {
+                    ScrollDelta::Pixels(p) => f32::from(p.y),
+                    ScrollDelta::Lines(l) => l.y,
                 };
-                this.zoom_by(if up { 1.2 } else { 1.0 / 1.2 });
-                cx.notify();
+                // Scrolling sideways, as touchpads also do, is not a zoom.
+                if turn != 0. {
+                    this.zoom_by(if turn > 0. { 1.2 } else { 1.0 / 1.2 });
+                    cx.notify();
+                }
             }))
             .on_mouse_down(
                 MouseButton::Left,
