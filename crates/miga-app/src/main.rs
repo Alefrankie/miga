@@ -6,14 +6,18 @@ mod anim;
 mod app;
 mod format;
 mod header;
+mod history;
 mod inspector;
 mod job;
+mod lens;
 mod moving;
+mod need;
 mod photo;
 mod preview;
 mod progress;
 mod recycle;
 mod scanning;
+mod search;
 mod state;
 mod store;
 mod suggest;
@@ -22,6 +26,7 @@ mod theme;
 mod thumbs;
 mod tooltip;
 mod treemap;
+mod undo;
 mod verdict;
 mod viewer;
 mod welcome;
@@ -71,7 +76,7 @@ fn main() {
                 // Closing waits while items are being moved to the Recycle Bin.
                 let watched = view.clone();
                 window.on_window_should_close(cx, move |_, cx| {
-                    let busy = watched.read(cx).recycle.is_some();
+                    let busy = watched.read(cx).recycle.is_some() || watched.read(cx).lens.restoring;
                     if busy {
                         watched.update(cx, |m, cx| {
                             m.status = "Espera a que termine el movimiento a la Papelera antes de cerrar.".into();

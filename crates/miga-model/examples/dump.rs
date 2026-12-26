@@ -14,8 +14,8 @@ use std::{
 struct Collect(Mutex<Listing>);
 
 impl Sink for Collect {
-    fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)]) {
-        self.0.lock().unwrap().add(dir, build, files);
+    fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)], days: &[u16]) {
+        self.0.lock().unwrap().add(dir, build, files, days);
     }
 }
 

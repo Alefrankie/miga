@@ -75,6 +75,8 @@ pub struct Miga {
     pub dragging: Option<Point<Pixels>>,
     pub suggest_open: bool,
     pub suggest_page: usize,
+    /// How the map is being looked at.
+    pub lens: crate::lens::View,
     /// Right-click menu: node and where it opened.
     pub menu: Option<(NodeId, Point<Pixels>)>,
     /// Recycle Bin confirmation on screen.
@@ -149,6 +151,7 @@ impl Miga {
             dragging: None,
             suggest_open: false,
             suggest_page: 0,
+            lens: crate::lens::View::new(cx),
             menu: None,
             dialog: None,
             recycle: None,
@@ -235,7 +238,7 @@ impl Render for Miga {
         div()
             .relative()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let key = e.keystroke.key.as_str();
                 if this.screen != Screen::Map {
                     return;
@@ -248,6 +251,13 @@ impl Render for Miga {
                     // Cancelar is the default button, so Enter cancels too.
                     if matches!(key, "escape" | "enter") {
                         this.close_dialog(cx);
+                    }
+                    return;
+                }
+                // Keys of a focused control are its own.
+                if !this.map_keys(window) {
+                    if key == "escape" {
+                        window.focus(&this.focus);
                     }
                     return;
                 }

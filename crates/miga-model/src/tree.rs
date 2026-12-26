@@ -48,6 +48,8 @@ pub struct Node {
     pub group: Option<u32>,
     /// Top folder of a Chromium/Electron cache inside AppData.
     pub app_cache: bool,
+    /// Day it last changed, counted from 1970; for a folder, its most recent file. 0 when unknown.
+    pub modified: u16,
     pub children: Vec<u32>,
 }
 

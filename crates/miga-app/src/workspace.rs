@@ -9,10 +9,13 @@ use crate::{
 use gpui::{Bounds, DispatchPhase, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, point, prelude::*, px};
 use std::{cell::Cell, rc::Rc};
 
+/// Where the map starts, below the bar.
+const TOP: Pixels = px(52.);
+
 impl Miga {
     /// Top-left of the inspector inside the workspace.
     pub fn inspector_origin(&self) -> Point<Pixels> {
-        self.inspector_at.unwrap_or_else(|| point(self.ws_bounds.get().size.width - px(WIDTH + 40.), px(28.)))
+        self.inspector_at.unwrap_or_else(|| point(self.ws_bounds.get().size.width - px(WIDTH + 40.), TOP + px(12.)))
     }
 
     /// Stops dragging the inspector and remembers where it was left.
@@ -30,17 +33,18 @@ impl Miga {
     }
 
     /// Keeps the inspector inside the workspace, 8 px from the edges and clear of the
-    /// suggestions strip (96 px at the bottom).
+    /// bar and the strip below the map.
     pub(crate) fn clamp_inspector(&self, at: Point<Pixels>) -> Point<Pixels> {
         let ws = self.ws_bounds.get().size;
         let panel = self.inspector_size.get();
         let max_x = (ws.width - px(WIDTH + 8.)).max(px(8.));
-        let max_y = (ws.height - panel.height - px(96.)).max(px(8.));
-        point(at.x.clamp(px(8.), max_x), at.y.clamp(px(8.), max_y))
+        let max_y = (ws.height - panel.height - self.lens.below() - px(12.)).max(TOP);
+        point(at.x.clamp(px(8.), max_x), at.y.clamp(TOP, max_y))
     }
 }
 
 pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+    this.refresh_lens();
     let map = crate::treemap::render(this, window, cx);
     // Start loading the shell thumbnail when the preview tab shows something without one.
     if this.tab == crate::app::Tab::Preview
@@ -54,7 +58,8 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
     }
     let at = this.clamp_inspector(this.inspector_origin());
     let inspector = crate::inspector::render(this, cx);
-    let suggest = crate::suggest::render(this, cx);
+    let bar = crate::lens::bar(this, window, cx);
+    let suggest = crate::lens::strip(this, cx).unwrap_or_else(|| crate::suggest::render(this, cx));
     let menu = menu(this, cx);
     let dialog = crate::moving::render_dialog(this, cx);
     let drag = this.dragging.is_some().then(|| drag_listener(cx.entity()));
@@ -70,9 +75,10 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> impl IntoEle
         .size_full()
         .child(measure_bounds(this.ws_bounds.clone()))
         .children(drag)
-        .child(div().absolute().left(px(20.)).right(px(20.)).top(px(16.)).bottom(px(84.)).child(map))
+        .child(div().absolute().left(px(20.)).right(px(20.)).top(TOP).bottom(this.lens.below()).child(map))
+        .child(div().absolute().left(px(20.)).right(px(20.)).top(px(12.)).child(bar))
         .child(div().absolute().left(at.x).top(at.y).child(inspector))
-        .child(div().absolute().right(px(20.)).top(px(16.)).children(show_inspector))
+        .child(div().absolute().right(px(28.)).top(TOP + px(8.)).children(show_inspector))
         .child(div().absolute().left(px(20.)).right(px(20.)).bottom(px(16.)).child(suggest))
         .children(menu)
         .children(dialog)

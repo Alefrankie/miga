@@ -15,9 +15,10 @@ Miga enseña qué ocupa tu disco en Windows y te dice, elemento por elemento, qu
 - **Un veredicto con motivo.** «Revisar» o «No marcado para eliminar», siempre con la explicación. Tú decides qué marcas.
 - **Duplicados de verdad.** Los compara byte a byte, no solo por nombre o tamaño.
 - **Protege lo importante.** Reconoce las carpetas de Windows, los programas instalados y los archivos en uso.
-- **Nunca borra para siempre.** Solo mueve a la Papelera de Windows, y siempre pregunta antes.
+- **Nunca borra para siempre.** Solo mueve a la Papelera de Windows, siempre pregunta antes y puedes deshacerlo.
+- **Cuatro preguntas más.** Qué ha crecido desde la última vez, qué lleva años sin cambios, qué quitar si te faltan 20 GiB y dónde está lo que buscas.
 
-Miga no envía nada a internet. Guarda sus ajustes en `%LOCALAPPDATA%\Miga`.
+Miga no envía nada a internet. En `%LOCALAPPDATA%\Miga` guarda sus ajustes, los tamaños de las carpetas que analizas y la lista de lo que has movido.
 
 ## Probarla
 

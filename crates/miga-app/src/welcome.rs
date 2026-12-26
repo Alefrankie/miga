@@ -114,6 +114,17 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
         if !d.fixed {
             text = text.child(muted("Puedes analizarla, pero la Papelera de Windows no funciona en esta unidad.", c));
         }
+        let need = d.fixed.then(|| {
+            let root = root.clone();
+            let button = crate::inspector::button(("need", i), "Necesito espacio", false, c).focus(|s| s.border_color(c.accent));
+            stop(
+                ("need", i),
+                button.tooltip(crate::tooltip::text("Dices cuánto te falta y Miga propone qué quitar", c)).on_click(cx.listener(move |this, _, _, cx| {
+                    this.lens.kind = crate::lens::Lens::Need;
+                    this.scan_from_welcome(root.clone(), cx);
+                })),
+            )
+        });
         let label = if d.fixed { "Analizar el disco" } else { "Analizar la unidad" };
         left = left.child(
             div()
@@ -128,6 +139,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                 .shadow_sm()
                 .child(donut(used, c))
                 .child(text)
+                .children(need)
                 .child(stop(
                     ("drive", i),
                     primary(("drive", i), label, c).on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(root.clone(), cx))),

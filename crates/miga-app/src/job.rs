@@ -45,8 +45,8 @@ impl Shared {
 }
 
 impl Sink for Shared {
-    fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)]) {
-        self.listing.lock().unwrap().add(dir, build, files);
+    fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)], days: &[u16]) {
+        self.listing.lock().unwrap().add(dir, build, files, days);
     }
 
     fn progress(&self, p: Progress<'_>) {
@@ -76,6 +76,8 @@ pub struct Scanned {
     pub usage: HashMap<NodeId, Vec<String>>,
     /// How many running programs were checked, for the status line.
     pub usage_summary: String,
+    /// What the folder held last time.
+    pub before: Option<crate::history::Before>,
 }
 
 /// How long a check of the open programs still counts as current.
@@ -142,7 +144,8 @@ pub fn scan(root: &Path, shared: &Shared, installed: &HashMap<String, String>, m
     let candidates = w.sizes.into_iter().filter(|(_, p)| p.len() > 1).collect();
     let programs = if started.elapsed() < FRESH { programs.join().ok() } else { None };
     let (usage, usage_summary) = usage(&map, &programs.unwrap_or_else(miga_platform::loaded_modules));
-    Ok(Scanned { map, candidates, usage, usage_summary })
+    let before = crate::history::update(&map);
+    Ok(Scanned { map, candidates, usage, usage_summary, before })
 }
 
 /// Verifies duplicate candidates, for [`Map::apply_duplicates`].

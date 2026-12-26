@@ -18,7 +18,7 @@ struct Protocol {
 }
 
 impl Sink for Protocol {
-    fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)]) {
+    fn directory(&self, dir: &Path, build: bool, files: &[(u64, PathBuf)], _: &[u16]) {
         let mut lines = format!("D\t{}\t{}\n", u8::from(build), dir.display());
         for (len, p) in files {
             lines.push_str(&format!("F\t{len}\t{}\n", p.display()));
