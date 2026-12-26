@@ -9,6 +9,7 @@ mod header;
 mod inspector;
 mod job;
 mod moving;
+mod photo;
 mod preview;
 mod progress;
 mod recycle;
