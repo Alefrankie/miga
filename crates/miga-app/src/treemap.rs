@@ -6,15 +6,22 @@ use crate::{
     progress::measure,
     recycle,
     state::{self, State, items, map_state},
+    theme::Palette,
+    tooltip::lines,
 };
 use gpui::{
-    Animation, AnimationExt, ClickEvent, FontWeight, IntoElement, MouseButton, MouseDownEvent, Window, div, ease_out_quint, prelude::*,
-    px,
+    Animation, AnimationExt, BorderStyle, Bounds, ClickEvent, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Point, Window, canvas, div, ease_out_quint, point, prelude::*, px, quad, size,
 };
 use crate::anim::Rect;
-use miga_model::layout::{Split, Tile};
+use miga_model::{
+    Map, NodeId,
+    layout::{Split, Tile},
+};
 use std::{
+    cell::Cell,
     collections::HashSet,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -45,9 +52,17 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
     let mut seen = HashSet::new();
     let mut busy = false;
     if let Some(layout) = &this.layout {
+        // Before a prune the tracks only need to know where each tile is: once per layout.
+        let track = this.map_tweens.changed((cur, w, h, layout.items.len(), folder_bytes)) || pruning;
         for t in tiles.into_iter().filter(|t| t.w >= 2 && t.h >= 2) {
             let id = layout.items[t.index];
-            let target = Rect { x: t.x as f32, y: t.y as f32, w: (t.w - 3).max(1) as f32, h: (t.h - 3).max(1) as f32 };
+            // 3 px between tiles, or 1 px around tiny ones, which would be more gap than tile.
+            let gap = if t.w.min(t.h) < 14 { 1 } else { 3 };
+            let target = Rect { x: t.x as f32, y: t.y as f32, w: (t.w - gap) as f32, h: (t.h - gap) as f32 };
+            if !track {
+                placed.push((t, target, 1.0));
+                continue;
+            }
             let (r, fade, moving) = this.map_tweens.step(&id, target, now);
             seen.insert(id);
             if pruning {
@@ -58,7 +73,9 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
             }
         }
     }
-    this.map_tweens.keep_only(&seen);
+    if !seen.is_empty() {
+        this.map_tweens.keep_only(&seen);
+    }
     if busy || this.recycle.is_some() {
         window.request_animation_frame();
     }
@@ -67,17 +84,25 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
     let d = &this.decisions;
     let editable = this.editable();
     let job = this.recycle.clone();
-    let blocks: Vec<_> = placed
+    // Tiles too small for a label are painted as plain rectangles: a folder can have
+    // thousands, and an element each made every redraw several times slower.
+    let moves = |id| job.as_ref().is_some_and(|j| j.ids.contains(&id));
+    let (large, small): (Vec<_>, Vec<_>) = placed.into_iter().partition(|(t, _, _)| labelled(t) || moves(layout.items[t.index]));
+    let small: Vec<Small> = small
+        .into_iter()
+        .map(|(t, rect, opacity)| {
+            let id = layout.items[t.index];
+            Small { id, rect, fill: fill(map_state(map, id, d), c).opacity(opacity), selected: this.selected == Some(id) }
+        })
+        .collect();
+    let specks = (!small.is_empty()).then(|| specks(small, map, d, c, window, cx));
+    let blocks: Vec<_> = large
         .into_iter()
         .map(|(t, r, opacity)| {
             let id = layout.items[t.index];
             let n = &map.nodes[id];
             let st = map_state(map, id, d);
-            let fill = match st {
-                State::Safe => c.safe,
-                State::Review => c.review,
-                State::Keep => c.keep,
-            };
+            let fill = fill(st, c);
             let dir = n.dir;
             let moving = job.as_ref().and_then(|j| j.ids.iter().position(|&i| i == id).map(|index| (j, index)));
             let mut tile = div()
@@ -111,14 +136,14 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
                         cx.notify();
                     }),
                 );
-            if t.w > 58 && t.h > 29 {
+            if labelled(&t) {
                 let wide = t.w > 170;
                 let big = t.w > 260 && t.h > 110;
                 let mut label = div()
                     .flex_1()
                     .min_w_0()
                     .p(px(if wide { 15. } else { 5. }))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(if big { 21. } else { 13. })).truncate().child(n.name.to_string()));
+                    .child(lines(div().font_weight(FontWeight::SEMIBOLD).text_size(px(if big { 21. } else { 13. })), 1).child(n.name.to_string()));
                 if t.h > 63 {
                     let pct = (n.bytes as f64 / folder_bytes as f64 * 100.0).round();
                     label = label.child(div().whitespace_nowrap().child(format!("{}   ·   {pct} %", format::size(n.bytes))));
@@ -163,8 +188,105 @@ pub fn render(this: &mut Miga, window: &mut Window, cx: &mut Cx) -> gpui::AnyEle
         })
         .collect();
     // Entering a folder fades its tiles in (260 ms); a new id per folder restarts it.
-    area.children(blocks)
+    area.children(specks)
+        .children(blocks)
         .with_animation(("enter", cur), Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()), |el, t| el.opacity(t))
+        .into_any_element()
+}
+
+/// Whether a tile has room for its name.
+fn labelled(t: &Tile) -> bool {
+    t.w > 58 && t.h > 29
+}
+
+fn fill(state: State, c: Palette) -> Hsla {
+    match state {
+        State::Safe => c.safe,
+        State::Review => c.review,
+        State::Keep => c.keep,
+    }
+}
+
+/// A tile without a label.
+struct Small {
+    id: NodeId,
+    rect: Rect,
+    fill: Hsla,
+    selected: bool,
+}
+
+/// Every small tile in one layer, which works out the tile under the mouse by itself. Only
+/// that one becomes an element, to have a tooltip.
+fn specks(small: Vec<Small>, map: &Map, d: &state::Decisions, c: Palette, window: &mut Window, cx: &mut Cx) -> gpui::AnyElement {
+    let hovered = window.use_keyed_state("hovered-speck", cx, |_, _| None::<NodeId>);
+    let tip = hovered.read(cx).and_then(|id| small.iter().find(|s| s.id == id)).map(|s| {
+        let (r, n) = (s.rect, &map.nodes[s.id]);
+        div()
+            .id(("speck", s.id))
+            .absolute()
+            .left(px(r.x))
+            .top(px(r.y))
+            .w(px(r.w))
+            .h(px(r.h))
+            .cursor_pointer()
+            .tooltip(crate::tooltip::text(format!("{} · {} | {}", n.name, format::size(n.bytes), map_state(map, s.id, d).label()), c))
+    });
+    let small = Rc::new(small);
+    let origin = Rc::new(Cell::new(Point::<Pixels>::default()));
+    let under = {
+        let (small, origin) = (small.clone(), origin.clone());
+        Rc::new(move |at: Point<Pixels>| {
+            let (x, y) = (f32::from(at.x - origin.get().x), f32::from(at.y - origin.get().y));
+            small.iter().find(|s| x >= s.rect.x && y >= s.rect.y && x < s.rect.x + s.rect.w && y < s.rect.y + s.rect.h).map(|s| s.id)
+        })
+    };
+    let (over, pressed) = (under.clone(), under.clone());
+    let paint = canvas(
+        move |bounds, _, _| origin.set(bounds.origin),
+        move |bounds, (), window, _| {
+            // They never overlap, so one layer spares GPUI from working out their order.
+            window.paint_layer(bounds, |window| {
+                for s in small.iter() {
+                    let at = Bounds::new(bounds.origin + point(px(s.rect.x), px(s.rect.y)), size(px(s.rect.w), px(s.rect.h)));
+                    let edge = if s.selected { px(2.) } else { px(0.) };
+                    let corner = px(s.rect.w.min(s.rect.h).min(8.) / 4.);
+                    window.paint_quad(quad(at, corner, s.fill, edge, c.selection, BorderStyle::default()));
+                }
+            });
+        },
+    );
+    div()
+        .id("specks")
+        .absolute()
+        .size_full()
+        .on_mouse_move(cx.listener(move |_, e: &MouseMoveEvent, _, cx| {
+            let now = over(e.position);
+            if *hovered.read(cx) != now {
+                hovered.update(cx, |h, cx| {
+                    *h = now;
+                    cx.notify();
+                });
+            }
+        }))
+        .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+            let Some(id) = under(e.position()) else { return };
+            this.select(id, cx);
+            if e.click_count() == 2 && this.map.as_ref().is_some_and(|m| m.nodes[id].dir) {
+                this.show_map(Some(id), cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                let Some(id) = pressed(e.position) else { return };
+                this.selected = Some(id);
+                this.menu = Some((id, e.position));
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .child(paint.absolute().size_full())
+        .children(tip)
         .into_any_element()
 }
 

@@ -5,7 +5,7 @@ use crate::{
     state::{self, State, Toggled},
     store,
 };
-use miga_model::NodeId;
+use miga_model::{Map, NodeId};
 
 impl Miga {
     /// Keys of the screens without a map: Tab and Shift+Tab move between controls, Escape
@@ -64,7 +64,10 @@ impl Miga {
     /// Suggestions of the folder on screen: children that are not Keep, largest first.
     pub fn suggestions(&self) -> Vec<NodeId> {
         let (Some(map), Some(cur)) = (&self.map, self.current) else { return vec![] };
-        state::items(map, cur).into_iter().filter(|&id| state::map_state(map, id, &self.decisions) != State::Keep).collect()
+        // The map already sorted these children; sorting thousands again on every redraw shows.
+        let sorted = self.layout.as_ref().filter(|l| l.folder == cur && largest_first(map, &l.items));
+        let kids = sorted.map_or_else(|| state::items(map, cur), |l| l.items.clone());
+        kids.into_iter().filter(|&id| state::map_state(map, id, &self.decisions) != State::Keep).collect()
     }
 
     /// Items "Confirmar n" would confirm: confirmable in bulk and not yet Safe.
@@ -122,4 +125,9 @@ impl Miga {
             cx.notify();
         }
     }
+}
+
+/// Whether `ids` is still in the map's order, which moving something inside a folder changes.
+fn largest_first(map: &Map, ids: &[NodeId]) -> bool {
+    ids.is_sorted_by_key(|&i| std::cmp::Reverse(map.nodes[i].bytes)) && ids.last().is_none_or(|&i| map.nodes[i].bytes > 0)
 }

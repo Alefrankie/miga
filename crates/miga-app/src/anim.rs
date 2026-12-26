@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    hash::Hash,
+    hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
 
@@ -29,6 +29,7 @@ pub struct Tweens<K> {
     tracks: HashMap<K, Track>,
     move_for: Duration,
     fade_for: Duration,
+    layout: u64,
 }
 
 /// Exponential ease-out, like WPF's `ExponentialEase` with `EasingMode=EaseOut`.
@@ -38,7 +39,16 @@ fn ease_out_exp(t: f32, exponent: f32) -> f32 {
 
 impl<K: Hash + Eq + Clone> Tweens<K> {
     pub fn new(move_for: Duration, fade_for: Duration) -> Self {
-        Tweens { tracks: HashMap::new(), move_for, fade_for }
+        Tweens { tracks: HashMap::new(), move_for, fade_for, layout: 0 }
+    }
+
+    /// Whether `layout` is not the one of the last call. While it is, every block is already
+    /// heading to its place, so there is nothing to tell the tracks.
+    pub fn changed(&mut self, layout: impl Hash) -> bool {
+        let mut h = DefaultHasher::new();
+        layout.hash(&mut h);
+        let new = h.finish();
+        std::mem::replace(&mut self.layout, new) != new
     }
 
     /// Current rectangle and opacity of `key`, now heading to `target`.
@@ -77,6 +87,14 @@ impl<K: Hash + Eq + Clone> Tweens<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_layout_is_new_once() {
+        let mut t = Tweens::<u8>::new(Duration::ZERO, Duration::ZERO);
+        assert!(t.changed((1, 100)));
+        assert!(!t.changed((1, 100)));
+        assert!(t.changed((1, 99)));
+    }
 
     #[test]
     fn moves_then_settles() {
