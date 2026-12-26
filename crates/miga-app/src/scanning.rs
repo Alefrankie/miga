@@ -175,8 +175,10 @@ impl Miga {
         self.usage_owners = scanned.usage;
         self.thumbs.clear();
         self.restore_file_decisions();
+        // Whoever went back to the start meanwhile stays there, with the map one click away.
+        let home = self.screen == Screen::Welcome;
         self.show_map(root, cx);
-        self.screen = Screen::Map;
+        self.screen = if home { Screen::Welcome } else { Screen::Map };
         self.progress(miga_platform::Progress::None);
         self.find_duplicates(shared, scanned.candidates, cx);
     }
