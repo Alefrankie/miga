@@ -7,6 +7,7 @@ use crate::{
     treemap::Way,
 };
 use miga_model::{Map, NodeId};
+use std::collections::HashMap;
 
 impl Miga {
     /// Tab and Shift+Tab move between controls and Escape cancels the analysis. On the map,
@@ -41,15 +42,24 @@ impl Miga {
 
     /// `setConfirmation`: toggles the confirmation of `id`.
     pub fn confirm(&mut self, id: NodeId, cx: &mut Cx) {
-        self.toggle_one(id);
+        self.toggle(&[id]);
         self.after_confirm(cx);
     }
 
-    fn toggle_one(&mut self, id: NodeId) {
-        if !self.editable() {
-            return;
+    /// Toggles each of `ids`, then saves: once, since the file holds every confirmation.
+    fn toggle(&mut self, ids: &[NodeId]) {
+        let changed = ids.iter().filter(|&&id| self.toggle_one(id)).count();
+        if changed > 0 && !store::save_file_decisions(&self.file_decisions) {
+            self.status = "La confirmación se conserva durante esta sesión.".into();
         }
-        let Some(map) = &self.map else { return };
+    }
+
+    /// True when a confirmation that is saved changed.
+    fn toggle_one(&mut self, id: NodeId) -> bool {
+        if !self.editable() {
+            return false;
+        }
+        let Some(map) = &self.map else { return false };
         let bytes = map.nodes[id].bytes;
         let path = map.path(id);
         match state::toggle(map, id, &mut self.decisions, || store::file_stamp(&path, bytes)) {
@@ -59,12 +69,11 @@ impl Miga {
                     Some(s) => self.file_decisions.insert(path, s),
                     None => self.file_decisions.remove(&path),
                 };
-                if !store::save_file_decisions(&self.file_decisions) {
-                    self.status = "La confirmación se conserva durante esta sesión.".into();
-                }
+                return true;
             }
             Ok(_) => {}
         }
+        false
     }
 
     fn after_confirm(&mut self, cx: &mut Cx) {
@@ -87,9 +96,17 @@ impl Miga {
     /// Items "Confirmar n" would confirm: confirmable in bulk and not yet Safe.
     pub fn pending(&self) -> Vec<NodeId> {
         let Some(map) = &self.map else { return vec![] };
+        let d = &self.decisions;
+        // Finding the copy a group keeps goes through all of it, so once per group: with
+        // thousands of identical files, once per file made every redraw crawl.
+        let mut keepers = HashMap::new();
         self.suggestions()
             .into_iter()
-            .filter(|&id| state::bulk_confirmable(map, id, &self.decisions) && state::map_state(map, id, &self.decisions) != State::Safe)
+            .filter(|&id| state::map_state(map, id, d) != State::Safe)
+            .filter(|&id| match map.nodes[id].group {
+                Some(g) => state::can_recycle(map, id, d) && *keepers.entry(g).or_insert_with(|| state::keeper(map, g, d)) != Some(id),
+                None => state::bulk_confirmable(map, id, d),
+            })
             .collect()
     }
 
@@ -104,7 +121,8 @@ impl Miga {
 
     /// Confirms every pending suggestion. Duplicates keep their group's keeper first.
     pub fn confirm_all(&mut self, cx: &mut Cx) {
-        for id in self.pending() {
+        let pending = self.pending();
+        for &id in &pending {
             if let Some(map) = &self.map
                 && let Some(group) = map.nodes[id].group
                 && !self.decisions.keep.contains_key(&group)
@@ -112,15 +130,13 @@ impl Miga {
             {
                 self.decisions.keep.insert(group, k);
             }
-            self.toggle_one(id);
         }
+        self.toggle(&pending);
         self.after_confirm(cx);
     }
 
     pub fn clear_all(&mut self, cx: &mut Cx) {
-        for id in self.confirmed_here() {
-            self.toggle_one(id);
-        }
+        self.toggle(&self.confirmed_here());
         self.after_confirm(cx);
     }
 
