@@ -4,13 +4,27 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
-fn dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("Miga"))
+/// `%LOCALAPPDATA%\Miga`, or the folder in `MIGA_DATA` so a test run never touches the
+/// user's own files.
+pub fn dir() -> Option<PathBuf> {
+    match std::env::var_os("MIGA_DATA") {
+        Some(d) => Some(PathBuf::from(d)),
+        None => dirs::data_local_dir().map(|d| d.join("Miga")),
+    }
 }
 
 fn write(name: &str, text: &str) -> bool {
-    let Some(dir) = dir() else { return false };
-    fs::create_dir_all(&dir).is_ok() && fs::write(dir.join(name), text).is_ok()
+    dir().is_some_and(|d| replace(&d, name, text).is_ok())
+}
+
+/// Writes `name` through a temporary file, so a crash or a full disk halfway leaves the
+/// previous version in place instead of a truncated one.
+fn replace(dir: &std::path::Path, name: &str, text: &str) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let temporary = dir.join(format!("{name}.tmp"));
+    fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, dir.join(name))).inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })
 }
 
 fn read(name: &str) -> Option<String> {
@@ -106,4 +120,23 @@ pub fn remember(path: &str, bytes: u64) -> Vec<Recent> {
         write("recientes.json", &text);
     }
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_write_keeps_the_previous_file() {
+        let dir = std::env::temp_dir().join(format!("miga-store-{}", std::process::id()));
+        replace(&dir, "a.json", "antes").unwrap();
+        // A folder where the temporary file goes makes the write fail halfway.
+        fs::create_dir_all(dir.join("a.json.tmp")).unwrap();
+        assert!(replace(&dir, "a.json", "después").is_err());
+        assert_eq!(fs::read_to_string(dir.join("a.json")).unwrap(), "antes");
+        fs::remove_dir(dir.join("a.json.tmp")).unwrap();
+        replace(&dir, "a.json", "después").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.json")).unwrap(), "después");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

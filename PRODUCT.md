@@ -6,7 +6,7 @@
 
 windows
 
-Native Windows desktop app (WPF window driven by PowerShell, launched from `miga.exe`; Rust scanner `clonspacesniffer.exe` beside it). Not a web surface: browser-based tooling such as live mode does not apply.
+Native Windows desktop app: one executable, `miga.exe`, written in Rust with the GPUI interface library. Not a web surface: browser-based tooling such as live mode does not apply.
 
 ## Users
 
@@ -37,8 +37,10 @@ Miga knows what it can safely propose for removal. Other space analyzers (WizTre
 
 ## Capabilities and Constraints
 
-- Scanner in Rust (`src/main.rs`): parallel walk, live first-level totals, duplicate candidates, fingerprint cache at `%LOCALAPPDATA%\Miga\huellas.tsv`.
-- Tree building in C# (`src/mapbuilder.cs`), UI in WPF XAML (`src/window.xaml`) and PowerShell (`src/miga.ps1`).
+- `crates/miga-scan`: parallel walk, live first-level totals, duplicate verification, fingerprint cache at `%LOCALAPPDATA%\Miga\huellas.tsv`.
+- `crates/miga-model`: the folder tree, the protection rules and the tile layout.
+- `crates/miga-app`: the interface (GPUI), decisions and the move to the Recycle Bin. `crates/miga-platform`: the Windows calls, the only crate with `unsafe`.
+- `MIGA_DATA=<folder>` keeps settings, recent folders and fingerprints in that folder, for test runs.
 - Protection rules are product truth and must not be weakened by design work: installed locations, managed system roots, files in use, symbolic links and junctions (OneDrive cloud folders are allowed).
 - Terminology in the UI: "Seguro tras confirmar", "Revisar", "Conservar", "Mover a la Papelera".
 
@@ -53,7 +55,7 @@ Miga knows what it can safely propose for removal. Other space analyzers (WizTre
 
 ## Evidence on Hand
 
-No testimonials, user counts, benchmarks or press exist. Measured performance on the owner's machine is internal only (for example `C:\dev`: walk about 5 s, map build about 5 s). Do not present any of it as a public claim.
+No testimonials, user counts, benchmarks or press exist. Measured performance on the owner's machine is internal only (for example `C:\dev`: about 3 s from start to map). Do not present any of it as a public claim.
 
 ## Product Principles
 
