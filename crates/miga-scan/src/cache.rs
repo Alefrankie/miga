@@ -18,6 +18,9 @@ use std::{
 /// Bytes hashed by the cheap first pass.
 pub(crate) const HEAD: u64 = 16 * 1024;
 
+/// Asked now and then while reading; true to give up.
+pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
+
 /// Fingerprints of one file, valid while its size and modification time are unchanged.
 #[derive(Clone, Debug)]
 struct Prints {
@@ -41,13 +44,17 @@ pub struct Cache {
     changed: AtomicBool,
 }
 
-/// Hash of the first `limit` bytes, or of the whole file when `limit` is `None`.
-fn fingerprint(path: &Path, limit: Option<u64>) -> io::Result<u64> {
+/// Hash of the first `limit` bytes, or of the whole file when `limit` is `None`. Fails once
+/// `stop` says so: a large file can take minutes.
+fn fingerprint(path: &Path, limit: Option<u64>, stop: Stop<'_>) -> io::Result<u64> {
     let mut file = File::open(path)?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut buffer = vec![0u8; 1 << 20];
     let mut left = limit.unwrap_or(u64::MAX);
     while left > 0 {
+        if stop() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let want = left.min(buffer.len() as u64) as usize;
         let read = file.read(&mut buffer[..want])?;
         if read == 0 {
@@ -80,7 +87,7 @@ impl Cache {
 
     /// Head (`full == false`) or full fingerprint of `path`, which is `n` bytes long. `None`
     /// for a file that is only in the cloud, which reading would download.
-    pub(crate) fn print(&self, path: &Path, n: u64, full: bool) -> io::Result<Option<u64>> {
+    pub(crate) fn print(&self, path: &Path, n: u64, full: bool, stop: Stop<'_>) -> io::Result<Option<u64>> {
         let about = fs::metadata(path)?;
         if only_online(&about) {
             return Ok(None);
@@ -99,7 +106,7 @@ impl Cache {
         if let Some(v) = if full { entry.full } else { entry.head } {
             return Ok(Some(v));
         }
-        let value = fingerprint(path, if full { None } else { Some(HEAD) })?;
+        let value = fingerprint(path, if full { None } else { Some(HEAD) }, stop)?;
         if full {
             entry.full = Some(value);
         } else {
@@ -108,6 +115,12 @@ impl Cache {
         self.entries.lock().unwrap().insert(path.to_path_buf(), entry);
         self.changed.store(true, Ordering::Relaxed);
         Ok(Some(value))
+    }
+
+    /// Whether the full fingerprint of `path` is remembered. As in [`Cache::known_twin`], the
+    /// file was fingerprinted in this run, so its entry is current.
+    pub(crate) fn knows_full(&self, path: &Path) -> bool {
+        self.entries.lock().unwrap().get(path).is_some_and(|e| e.full.is_some())
     }
 
     /// True when an earlier run already compared `path` with `leader` byte by byte and
@@ -198,12 +211,12 @@ mod tests {
         fs::write(&data, vec![7u8; 40_000]).unwrap();
         let file = dir.path().join("c.tsv");
         let cache = Cache::at(Some(file.clone()));
-        let head = cache.print(&data, 40_000, false).unwrap();
-        let full = cache.print(&data, 40_000, true).unwrap();
+        let head = cache.print(&data, 40_000, false, &|| false).unwrap();
+        let full = cache.print(&data, 40_000, true, &|| false).unwrap();
         cache.save(None);
         let again = Cache::at(Some(file));
-        assert_eq!(again.print(&data, 40_000, false).unwrap(), head);
-        assert_eq!(again.print(&data, 40_000, true).unwrap(), full);
+        assert_eq!(again.print(&data, 40_000, false, &|| false).unwrap(), head);
+        assert_eq!(again.print(&data, 40_000, true, &|| false).unwrap(), full);
     }
 
     #[test]
@@ -216,7 +229,7 @@ mod tests {
         let (lost, other) = (root.join("lost"), dir.path().join("root2").join("elsewhere"));
         fs::write(&file, format!("10\t5\tff\t-\t{}\n10\t5\tff\t-\t{}\n", lost.display(), other.display())).unwrap();
         let cache = Cache::at(Some(file.clone()));
-        cache.print(&kept, 10, false).unwrap();
+        cache.print(&kept, 10, false, &|| false).unwrap();
         // A cancelled run checked only part of the folder, so nothing is forgotten.
         cache.save(None);
         assert_eq!(fs::read_to_string(&file).unwrap().lines().count(), 3);

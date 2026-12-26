@@ -1,6 +1,6 @@
 //! Duplicate verification: head hash, full hash, then byte-by-byte comparison.
 
-use crate::{Progress, Sink, cache::{Cache, HEAD}, workers};
+use crate::{Progress, Sink, cache::{Cache, HEAD, Stop}, workers};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::File,
@@ -22,34 +22,44 @@ pub fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     if la != lb {
         return Ok(false);
     }
-    identical(a, b, la)
+    Ok(compare(a, b, la, &|| false)?.is_none())
 }
 
-/// True when both files hold exactly `len` identical bytes and nothing more.
-fn identical(a: &Path, b: &Path, len: u64) -> io::Result<bool> {
+/// `None` when both files hold exactly `len` identical bytes and nothing more, otherwise
+/// about how far they are identical. Fails once `stop` says so.
+fn compare(a: &Path, b: &Path, len: u64, stop: Stop<'_>) -> io::Result<Option<u64>> {
     let (mut a, mut b) = (File::open(a)?, File::open(b)?);
-    let (mut x, mut y) = ([0; 32768], [0; 32768]);
-    let mut left = len;
-    while left > 0 {
-        let count = left.min(x.len() as u64) as usize;
+    let room = len.clamp(1, 1 << 20) as usize;
+    let (mut x, mut y) = (vec![0; room], vec![0; room]);
+    let mut done = 0;
+    while done < len {
+        if stop() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let count = (len - done).min(room as u64) as usize;
         a.read_exact(&mut x[..count])?;
         b.read_exact(&mut y[..count])?;
         if x[..count] != y[..count] {
-            return Ok(false);
+            return Ok(Some(done));
         }
-        left -= count as u64;
+        done += count as u64;
     }
-    Ok(a.read(&mut x[..1])? == 0 && b.read(&mut y[..1])? == 0)
+    Ok((a.read(&mut x[..1])? != 0 || b.read(&mut y[..1])? != 0).then_some(len))
 }
+
+/// A pair that differs later than this gets its full hashes remembered, so the next analysis
+/// does not read that far again to find out.
+const DEEP: u64 = 16 << 20;
 
 /// Split same-size files into groups of identical content. Cheap passes first: a hash of
 /// the first 16 KiB, then a full hash only for files that still collide, then a byte-by-byte
-/// check against the group's first file so a hash collision can never merge two files.
-fn duplicate_groups(n: u64, paths: Vec<PathBuf>, cache: &Cache, errors: &AtomicU64) -> Vec<Vec<PathBuf>> {
+/// check against the group's first file so a hash collision can never merge two files. Two
+/// files alone are compared straight away, which reads them once instead of twice.
+fn duplicate_groups(n: u64, paths: Vec<PathBuf>, cache: &Cache, errors: &AtomicU64, stop: Stop<'_>) -> Vec<Vec<PathBuf>> {
     let split = |paths: Vec<PathBuf>, full: bool| -> Vec<Vec<PathBuf>> {
         let mut by_key: HashMap<u64, Vec<PathBuf>> = HashMap::new();
         for path in paths {
-            match cache.print(&path, n, full) {
+            match cache.print(&path, n, full, stop) {
                 Ok(Some(k)) => by_key.entry(k).or_default().push(path),
                 Ok(None) => (),
                 Err(_) => {
@@ -60,10 +70,30 @@ fn duplicate_groups(n: u64, paths: Vec<PathBuf>, cache: &Cache, errors: &AtomicU
         by_key.into_values().filter(|g| g.len() > 1).collect()
     };
     let mut candidates = split(paths, false);
-    if n > HEAD {
-        candidates = candidates.into_iter().flat_map(|g| split(g, true)).collect();
-    }
     let mut out = vec![];
+    if n > HEAD {
+        let mut unsure = vec![];
+        for mut group in candidates {
+            group.sort_unstable();
+            if let [a, b] = &group[..]
+                && !(cache.knows_full(a) && cache.knows_full(b))
+            {
+                let compared = if cache.known_twin(b, a) { Ok(None) } else { compare(b, a, n, stop) };
+                match compared {
+                    Ok(None) => {
+                        cache.remember_twin(b, a);
+                        out.push(group);
+                        continue;
+                    }
+                    Ok(Some(at)) if at < DEEP => continue,
+                    // Also after an error, which the full hash will find and count.
+                    _ => {}
+                }
+            }
+            unsure.extend(split(group, true));
+        }
+        candidates = unsure;
+    }
     for mut group in candidates {
         // Sorted so the same file leads the group every run and remembered twins still apply.
         group.sort_unstable();
@@ -75,13 +105,13 @@ fn duplicate_groups(n: u64, paths: Vec<PathBuf>, cache: &Cache, errors: &AtomicU
                     matched = Some(i);
                     break;
                 }
-                match identical(&path, &g[0], n) {
-                    Ok(true) => {
+                match compare(&path, &g[0], n, stop) {
+                    Ok(None) => {
                         cache.remember_twin(&path, &g[0]);
                         matched = Some(i);
                         break;
                     }
-                    Ok(false) => (),
+                    Ok(Some(_)) => (),
                     Err(_) => {
                         errors.fetch_add(1, Ordering::Relaxed);
                     }
@@ -124,10 +154,11 @@ pub fn verify(sizes: BTreeMap<u64, Vec<PathBuf>>, cache: &Cache, sink: Option<&d
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some((n, paths)) = buckets.get(i) else { break };
-                        if sink.is_some_and(|s| s.cancelled()) {
+                        let stop = || sink.is_some_and(|s| s.cancelled());
+                        if stop() {
                             break;
                         }
-                        let groups = duplicate_groups(*n, paths.clone(), cache, &failed);
+                        let groups = duplicate_groups(*n, paths.clone(), cache, &failed, &stop);
                         results.lock().unwrap().push((i, groups));
                         done.fetch_add(paths.len(), Ordering::Relaxed);
                     }
@@ -185,6 +216,38 @@ mod tests {
         let (groups, failed) = verify(sizes(&files), &Cache::at(None), None);
         assert_eq!(failed, 0);
         assert_eq!(groups, vec![(50_000, vec![vec![dir.path().join("b"), dir.path().join("c")]])]);
+    }
+
+    #[test]
+    fn cancelling_does_not_finish_a_large_file() {
+        /// Cancels at the fourth question, with the files being read.
+        struct Impatient(AtomicUsize);
+        impl Sink for Impatient {
+            fn cancelled(&self) -> bool {
+                self.0.fetch_add(1, Ordering::Relaxed) >= 3
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let len = 8 << 20;
+        let files: Vec<_> = ["a", "b"].map(|n| dir.path().join(n)).into_iter().map(|p| (p, len)).collect();
+        for (p, n) in &files {
+            fs::write(p, vec![1; *n as usize]).unwrap();
+        }
+        let (groups, _) = verify(sizes(&files), &Cache::at(None), Some(&Impatient(AtomicUsize::new(0))));
+        assert!(groups.is_empty(), "it went on to the end of the files");
+    }
+
+    #[test]
+    fn a_pair_that_differs_late_is_not_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        let mut data = vec![1u8; DEEP as usize + (1 << 20)];
+        fs::write(&a, &data).unwrap();
+        *data.last_mut().unwrap() = 2;
+        fs::write(&b, &data).unwrap();
+        let (cache, len) = (Cache::at(None), data.len() as u64);
+        assert!(verify(sizes(&[(a.clone(), len), (b.clone(), len)]), &cache, None).0.is_empty());
+        assert!(cache.knows_full(&a) && cache.knows_full(&b));
     }
 
     #[cfg(windows)]
