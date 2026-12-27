@@ -85,7 +85,7 @@ fn marks_survive_a_new_analysis_when_the_copies_still_match() {
         c
     };
     let (new, mut again, mut carried) = (sample(), Decisions::default(), marks());
-    carried.apply_plain(&new, &mut again);
+    carried.apply_plain(&new, &mut again, false);
     assert_eq!(again.confirmed.len(), 1, "copies wait until they are checked");
     carried.apply_copies(&new, &mut again);
     assert_eq!((&again.confirmed, &again.keep), (&d.confirmed, &d.keep));
@@ -96,4 +96,31 @@ fn marks_survive_a_new_analysis_when_the_copies_still_match() {
     let (changed, mut none) = (Map::from_listing(l, "C:\\r", &Context::default(), 0, 0), Decisions::default());
     marks().apply_copies(&changed, &mut none);
     assert!(none.confirmed.is_empty() && none.keep.is_empty());
+}
+
+#[test]
+fn a_saved_mark_does_not_cover_what_changed_since() {
+    let map = |size, name: &str| {
+        let mut l = Listing::default();
+        l.add_text("C:\\r", false, vec![]);
+        l.add_text("C:\\r\\d", false, vec![(size, name.into())]);
+        Map::from_listing(l, "C:\\r", &Context::default(), 0, 0)
+    };
+    let old = map(3, "y");
+    let mut d = Decisions::default();
+    toggle(&old, id(&old, "C:\\r\\d"), &mut d, || None).unwrap();
+    let mut saved = Carried::default();
+    saved.collect(&old, &d);
+    let text = serde_json::to_string(&saved).unwrap();
+    let marks = |new: &Map, ours| {
+        let mut d = Decisions::default();
+        serde_json::from_str::<Carried>(&text).unwrap().apply_plain(new, &mut d, ours);
+        d.confirmed.len()
+    };
+    assert_eq!(marks(&map(3, "y"), false), 1);
+    assert_eq!(marks(&map(4, "y"), false), 0, "it holds something else now");
+    assert_eq!(marks(&map(4, "y"), true), 1, "Miga took something out of it");
+    let (inside, outside) = saved.split("C:\\r2");
+    assert_eq!((inside.plain.len(), outside.plain.len()), (0, 1), "marks of other folders are kept");
+    assert_eq!(outside.split("c:\\R").0.plain.len(), 1);
 }

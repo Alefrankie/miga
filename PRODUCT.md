@@ -40,7 +40,7 @@ Miga knows what it can safely propose for removal. Other space analyzers (WizTre
 - `crates/miga-scan`: parallel walk, live first-level totals, duplicate verification, fingerprint cache at `%LOCALAPPDATA%\Miga\huellas.tsv`.
 - `crates/miga-model`: the folder tree, the protection rules and the tile layout.
 - `crates/miga-app`: the interface (GPUI), decisions and the move to the Recycle Bin. `crates/miga-platform`: the Windows calls, the only crate with `unsafe`.
-- A bar above the map changes how it is looked at: verdicts, growth since the last analysis (`historial`, sizes of what takes 1 MiB or more), age, "Necesito espacio" and what was moved (`movidos.json`), which can be put back. The search looks at every name in the analysis.
+- A bar above the map changes how it is looked at: verdicts, growth since the last analysis (`historial`, sizes of what takes 1 MiB or more), age, "Necesito espacio" and what was moved (`movidos.json`), which can be put back. What was marked (`marcas.json`) is marked again the next time that folder is analysed, unless it changed. The search looks at every name in the analysis.
 - `MIGA_DATA=<folder>` keeps settings, recent folders and fingerprints in that folder, for test runs.
 - Protection rules are product truth and must not be weakened by design work: installed locations, managed system roots, files in use, symbolic links and junctions (OneDrive cloud folders are allowed).
 - Terminology in the UI: "Marcado para eliminar", "Revisar", "No marcado para eliminar", "Mover a la Papelera".

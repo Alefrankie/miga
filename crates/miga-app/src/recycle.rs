@@ -2,7 +2,7 @@
 //! and the background job (ui_spec.md, "Recycle").
 
 use crate::state::{Decisions, State, can_recycle, map_state};
-use miga_model::{Map, NodeId};
+use miga_model::{Map, NodeId, rules::within};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -87,8 +87,8 @@ pub fn check(item: &Item, installed: &HashMap<String, String>) -> Result<(), Str
     let text = item.path.to_string_lossy();
     for (location, app) in installed {
         let owns = miga_model::rules::same(&text, location)
-            || starts_within(&text, location)
-            || (item.dir && starts_within(location, &text));
+            || within(&text, location)
+            || (item.dir && within(location, &text));
         if owns {
             return Err(format!("Windows registra una instalación de {app} en esta ruta."));
         }
@@ -110,12 +110,6 @@ pub fn check(item: &Item, installed: &HashMap<String, String>) -> Result<(), Str
         up = p.parent();
     }
     Ok(())
-}
-
-/// True when `path` is strictly inside folder `dir` (case-insensitive).
-fn starts_within(path: &str, dir: &str) -> bool {
-    let dir = dir.trim_end_matches('\\');
-    path.len() > dir.len() + 1 && path.as_bytes()[dir.len()] == b'\\' && miga_model::rules::same(&path[..dir.len()], dir)
 }
 
 /// Shared state of a running move, read by the UI on a timer.
@@ -150,9 +144,9 @@ fn run_with(job: &Job, items: Vec<Item>, installed: &HashMap<String, String>, de
         miga_platform::loaded_modules().processes.into_iter().flat_map(|p| p.modules).map(|m| m.to_string_lossy().into_owned()).collect();
     for item in items {
         let text = item.path.to_string_lossy();
-        let in_use = loaded.iter().any(|m| miga_model::rules::same(m, &text) || starts_within(m, &text));
+        let in_use = loaded.iter().any(|m| miga_model::rules::same(m, &text) || within(m, &text));
         // A panic inside the shell call must not leave the job unfinished.
-        let holds_kept = kept.iter().map(|k| k.to_string_lossy()).any(|k| miga_model::rules::same(&k, &text) || starts_within(&k, &text));
+        let holds_kept = kept.iter().map(|k| k.to_string_lossy()).any(|k| miga_model::rules::same(&k, &text) || within(&k, &text));
         let ready = if in_use {
             Err("Elemento en uso o protegido.".to_string())
         } else if holds_kept {
@@ -210,9 +204,9 @@ mod tests {
 
     #[test]
     fn inside_checks() {
-        assert!(starts_within("C:\\Apps\\Tool\\x", "c:\\apps\\tool"));
-        assert!(!starts_within("C:\\Apps\\Toolbox", "C:\\Apps\\Tool"));
-        assert!(!starts_within("C:\\Apps\\Tool", "C:\\Apps\\Tool"));
+        assert!(within("C:\\Apps\\Tool\\x", "c:\\apps\\tool"));
+        assert!(!within("C:\\Apps\\Toolbox", "C:\\Apps\\Tool"));
+        assert!(!within("C:\\Apps\\Tool", "C:\\Apps\\Tool"));
     }
 
     /// Marking a copy and also the folder that holds the one to keep must not lose both.

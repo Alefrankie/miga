@@ -90,7 +90,20 @@ impl Miga {
         false
     }
 
+    /// Saves the marks of this map beside those of other folders. Marks still waiting for the
+    /// duplicates to be checked are saved too.
+    pub fn save_marks(&mut self) {
+        let Some(map) = &self.map else { return };
+        let (_, mut all) = store::marks().split(&map.root);
+        all.append(self.carried.clone());
+        all.collect(map, &self.decisions);
+        if !store::save_marks(&all) {
+            self.status = "No se pudo guardar la selección: se conserva solo durante esta sesión.".into();
+        }
+    }
+
     fn after_confirm(&mut self, cx: &mut Cx) {
+        self.save_marks();
         if let Some(map) = &mut self.map {
             map.propagate(&self.decisions.safe_files);
         }

@@ -2,6 +2,7 @@
 //! user's confirmations (ui_spec.md, "mapState" and "Confirmation").
 
 use miga_model::{Map, NodeId};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,11 +199,19 @@ pub fn toggle(map: &Map, id: NodeId, d: &mut Decisions, stamp: impl FnOnce() -> 
     Ok(Toggled::Nothing)
 }
 
-/// Marks by path, to put them on the map of a new analysis of the same folder.
-#[derive(Default)]
+/// What a folder held when it was marked: bytes, files, and the day of its latest change.
+type Stamp = (u64, u64, u16);
+
+fn stamp(map: &Map, id: NodeId) -> Stamp {
+    (map.nodes[id].bytes, map.count_files(id), map.nodes[id].modified)
+}
+
+/// Marks by path, to put them on the map of a later analysis (`marcas.json`). Those of single
+/// files are saved apart, with their own stamp.
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Carried {
-    /// Folders, builds and caches.
-    plain: Vec<String>,
+    /// Folders, builds and caches, with what they held.
+    plain: Vec<(String, Stamp)>,
     /// Verified copies.
     copies: Vec<String>,
     /// Copies the user keeps, and those that can go because of them.
@@ -214,7 +223,7 @@ impl Carried {
     pub fn collect(&mut self, map: &Map, d: &Decisions) {
         for (&id, why) in &d.confirmed {
             match why {
-                Confirm::Plain => self.plain.push(map.path(id)),
+                Confirm::Plain => self.plain.push((map.path(id), stamp(map, id))),
                 Confirm::Copy => self.copies.push(map.path(id)),
                 Confirm::Keeps(_) => {}
             }
@@ -225,9 +234,29 @@ impl Carried {
         }
     }
 
-    /// Marks again what needs no checking.
-    pub fn apply_plain(&mut self, map: &Map, d: &mut Decisions) {
-        d.confirmed.extend(self.plain.drain(..).filter_map(|p| Some((map.get(&p)?, Confirm::Plain))));
+    /// Separates the marks inside the folder `root` from the others.
+    pub fn split(self, root: &str) -> (Carried, Carried) {
+        let inside = |p: &str| miga_model::rules::within(p, root);
+        let (plain, plain_out) = self.plain.into_iter().partition(|(p, _)| inside(p));
+        let (copies, copies_out) = self.copies.into_iter().partition(|p| inside(p));
+        let (kept, kept_out) = self.kept.into_iter().partition(|(p, _)| inside(p));
+        (Carried { plain, copies, kept }, Carried { plain: plain_out, copies: copies_out, kept: kept_out })
+    }
+
+    pub fn append(&mut self, other: Carried) {
+        self.plain.extend(other.plain);
+        self.copies.extend(other.copies);
+        self.kept.extend(other.kept);
+    }
+
+    /// Marks folders again. When Miga itself changed them (`ours`) they only have to be there;
+    /// otherwise they must hold what they held, or the mark would cover things nobody saw.
+    /// Returns how many changed and stay unmarked.
+    pub fn apply_plain(&mut self, map: &Map, d: &mut Decisions, ours: bool) -> usize {
+        let there = self.plain.drain(..).filter_map(|(p, held)| Some((map.get(&p).filter(|&id| map.nodes[id].dir && map.root_id != Some(id))?, held)));
+        let (same, changed): (Vec<_>, Vec<_>) = there.partition(|&(id, held)| ours || stamp(map, id) == held);
+        d.confirmed.extend(same.into_iter().map(|(id, _)| (id, Confirm::Plain)));
+        changed.len()
     }
 
     /// Marks again the copies that turned out to be identical this time too.
@@ -238,7 +267,7 @@ impl Carried {
             let Some(keep) = map.get(&keep) else { continue };
             let Some(group) = map.nodes[keep].group else { continue };
             d.keep.insert(group, keep);
-            let same = going.iter().filter_map(|p| map.get(p)).filter(|&id| map.nodes[id].group == Some(group));
+            let same = going.iter().filter_map(|p| map.get(p)).filter(|&id| id != keep && map.nodes[id].group == Some(group));
             d.confirmed.extend(same.map(|id| (id, Confirm::Keeps(keep))));
         }
     }

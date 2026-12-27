@@ -18,7 +18,8 @@ use std::{
 impl Miga {
     /// Rescans `root` without leaving the map, then returns to `folder` (or its nearest
     /// surviving ancestor) with `summary` in front of the status.
-    pub fn rescan(&mut self, root: PathBuf, folder: Option<String>, summary: String, cx: &mut Context<Self>) {
+    pub fn rescan(&mut self, root: PathBuf, folder: Option<String>, summary: String, after_move: bool, cx: &mut Context<Self>) {
+        self.after_move = after_move;
         if let Some(map) = &self.map {
             self.carried.collect(map, &self.decisions);
         }
@@ -124,6 +125,14 @@ impl Miga {
             Err(e) => {
                 self.job = None;
                 self.progress(miga_platform::Progress::None);
+                if self.rescanning.is_some() && !self.after_move {
+                    // Nothing was moved: the map on screen is still as good as before.
+                    self.rescanning = None;
+                    self.carried = Default::default();
+                    self.status = format!("No se pudo volver a analizar. {e}").into();
+                    cx.notify();
+                    return;
+                }
                 if let Some((_, summary)) = self.rescanning.take() {
                     self.status = format!("{summary} · No se pudo actualizar el mapa. {e}").into();
                     self.map = None;
@@ -143,9 +152,14 @@ impl Miga {
         self.base_status = summary_line(bytes, map.warnings, map.links, &scanned.usage_summary);
         self.status = self.base_status.clone().into();
         let mut root = map.root_id;
+        let mut recovered = 0;
+        let changed;
         if let Some((folder, summary)) = self.rescanning.take() {
-            // After a move: keep the confirmations that still apply and return to the folder.
-            self.status = format!("{summary} · {}", self.base_status).into();
+            // Same folder again: keep the confirmations that still apply and return to where it was.
+            if !self.after_move {
+                self.base_status = format!("Actualizado a las {} · {}", chrono::Local::now().format("%H:%M"), self.base_status);
+            }
+            self.status = if summary.is_empty() { self.base_status.clone() } else { format!("{summary} · {}", self.base_status) }.into();
             if let Some(path) = folder {
                 let mut p = Some(path.as_str());
                 while let Some(candidate) = p {
@@ -157,13 +171,21 @@ impl Miga {
                 }
             }
             self.decisions = Decisions::default();
-            self.carried.apply_plain(&map, &mut self.decisions);
+            changed = self.carried.apply_plain(&map, &mut self.decisions, self.after_move);
             self.current = None;
             self.layout = None;
             self.prune_started = Some(std::time::Instant::now());
         } else {
-            self.recents = store::remember(&map.root, bytes);
+            // Another day: what was marked and has not changed is marked again.
+            self.carried = store::marks().split(&map.root).0;
+            changed = self.carried.apply_plain(&map, &mut self.decisions, false);
+            recovered = self.decisions.confirmed.len();
         }
+        if let Some(text) = marks_line(recovered as u64, changed as u64) {
+            self.status = format!("{text} · {}", self.status).into();
+            self.base_status = format!("{text} · {}", self.base_status);
+        }
+        self.recents = store::remember(&map.root, bytes);
         // `MIGA_BENCH=<file>`: record how long the walk and model took, for benchmarks.
         if let Some(file) = std::env::var_os("MIGA_BENCH") {
             let line = format!("map_ms={} nodes={}\n", shared.started.elapsed().as_millis(), map.nodes.len());
@@ -217,6 +239,8 @@ impl Miga {
     fn find_duplicates(&mut self, shared: Arc<Shared>, candidates: BTreeMap<u64, Vec<PathBuf>>, cx: &mut Context<Self>) {
         if candidates.is_empty() {
             self.job = None;
+            self.carried = Default::default();
+            self.save_marks();
             self.exit_if_training(cx);
             return;
         }
@@ -266,6 +290,7 @@ impl Miga {
                 if found > 0 {
                     map.propagate(&this.decisions.safe_files);
                 }
+                this.save_marks();
                 cx.notify();
             });
         })
@@ -280,6 +305,16 @@ impl Miga {
         self.screen = if self.map.is_some() { Screen::Map } else { Screen::Welcome };
         self.progress(miga_platform::Progress::None);
         cx.notify();
+    }
+}
+
+/// What happened to the marks of the last time, when something did.
+fn marks_line(recovered: u64, changed: u64) -> Option<String> {
+    let back = (recovered > 0).then(|| format::plural(recovered, "carpeta sigue marcada", "carpetas siguen marcadas"));
+    let gone = (changed > 0).then(|| format::plural(changed, "carpeta marcada ha cambiado: revísala", "carpetas marcadas han cambiado: revísalas"));
+    match (back, gone) {
+        (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+        (a, b) => a.or(b),
     }
 }
 

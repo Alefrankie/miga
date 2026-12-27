@@ -34,6 +34,12 @@ pub fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || fold(a) == fold(b)
 }
 
+/// True when `path` is strictly inside the folder `dir` (case-insensitive).
+pub fn within(path: &str, dir: &str) -> bool {
+    let dir = dir.trim_end_matches('\\');
+    path.len() > dir.len() + 1 && path.as_bytes()[dir.len()] == b'\\' && same(&path[..dir.len()], dir)
+}
+
 /// Parent folder of a full, normalised Windows path; `None` for a drive root.
 ///
 /// ```

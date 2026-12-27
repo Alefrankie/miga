@@ -139,7 +139,7 @@ impl Miga {
         });
         if let Some(root) = root {
             let folder = self.current.and_then(|c| self.map.as_ref().map(|m| m.path(c)));
-            self.rescan(root.into(), folder, summary, cx);
+            self.rescan(root.into(), folder, summary, true, cx);
             return;
         }
         self.status = summary.into();

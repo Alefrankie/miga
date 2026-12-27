@@ -332,7 +332,7 @@ impl Miga {
         if recycle::needs_rescan(map, &self.decisions, &moved) {
             let folder = self.current.map(|c| map.path(c));
             let root = std::path::PathBuf::from(&map.root);
-            self.rescan(root, folder, summary, cx);
+            self.rescan(root, folder, summary, true, cx);
             return;
         }
         // Prune: keep the tile splits so the remaining tiles glide into the space.
@@ -360,6 +360,8 @@ impl Miga {
         if self.selected.is_some_and(|s| gone.contains(&s)) {
             self.selected = self.current;
         }
+        self.save_marks();
+        let Some(map) = &self.map else { return };
         self.prune_started = Some(Instant::now());
         let bytes = map.root_id.map_or(0, |r| map.nodes[r].bytes);
         self.status = format!("{summary} · Quedan {}", format::size(bytes)).into();

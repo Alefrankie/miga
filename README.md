@@ -18,7 +18,7 @@ Miga enseña qué ocupa tu disco en Windows y te dice, elemento por elemento, qu
 - **Nunca borra para siempre.** Solo mueve a la Papelera de Windows, siempre pregunta antes y puedes deshacerlo.
 - **Cuatro preguntas más.** Qué ha crecido desde la última vez, qué lleva años sin cambios, qué quitar si te faltan 20 GiB y dónde está lo que buscas.
 
-Miga no envía nada a internet. En `%LOCALAPPDATA%\Miga` guarda sus ajustes, los tamaños de las carpetas que analizas y la lista de lo que has movido.
+Miga no envía nada a internet. En `%LOCALAPPDATA%\Miga` guarda sus ajustes, los tamaños de las carpetas que analizas, lo que has marcado y la lista de lo que has movido.
 
 ## Probarla
 

@@ -81,6 +81,16 @@ pub fn file_stamp(path: &str, bytes: u64) -> Option<String> {
     Some(format!("{}:{}:{}", m.len(), ticks(m.created())?, ticks(m.modified())?))
 }
 
+/// Marks of folders and copies left for another day (`marcas.json`).
+pub fn marks() -> crate::state::Carried {
+    read("marcas.json").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Saves the marks; false when the file could not be written.
+pub fn save_marks(all: &crate::state::Carried) -> bool {
+    serde_json::to_string(all).is_ok_and(|t| write("marcas.json", &t))
+}
+
 /// Saved inspector position, `"left,top"`.
 pub fn inspector() -> Option<(f32, f32)> {
     let t = read("inspector.txt")?;
