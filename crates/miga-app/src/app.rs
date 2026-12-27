@@ -86,9 +86,10 @@ pub struct Miga {
     /// When the map was last pruned, so tiles glide into the freed space.
     pub prune_started: Option<std::time::Instant>,
     pub map_tweens: crate::anim::Tweens<NodeId>,
-    /// Silent rescan after a move: folder to return to, the move's summary, and the paths
-    /// of plain confirmations (folders, builds, caches) to carry over to the new map.
-    pub rescanning: Option<(Option<String>, String, Vec<String>)>,
+    /// Silent rescan after a move: folder to return to, and the move's summary.
+    pub rescanning: Option<(Option<String>, String)>,
+    /// Marks of the map before a rescan, waiting for what they need to hold on the new one.
+    pub carried: crate::state::Carried,
     /// Full-window image viewer.
     pub viewer: Option<crate::viewer::Viewer>,
     /// Focus of the inspector's grip, for moving it with the keyboard.
@@ -158,6 +159,7 @@ impl Miga {
             prune_started: None,
             map_tweens: crate::anim::Tweens::new(Duration::from_millis(580), Duration::from_millis(460)),
             rescanning: None,
+            carried: Default::default(),
             viewer: None,
             grip_focus: cx.focus_handle(),
             usage_owners: HashMap::new(),

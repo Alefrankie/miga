@@ -71,3 +71,29 @@ fn folders_and_root() {
     let root = m.root_id.unwrap();
     assert!(!can_recycle(&m, root, &d) && !quick_confirm(&m, root, &d));
 }
+
+#[test]
+fn marks_survive_a_new_analysis_when_the_copies_still_match() {
+    let old = sample();
+    let mut d = Decisions::default();
+    for p in ["C:\\r\\d", "C:\\r\\a - Copy.txt", "C:\\r\\b.bin", "C:\\r\\bb.bin"] {
+        toggle(&old, id(&old, p), &mut d, || None).unwrap();
+    }
+    let marks = || {
+        let mut c = Carried::default();
+        c.collect(&old, &d);
+        c
+    };
+    let (new, mut again, mut carried) = (sample(), Decisions::default(), marks());
+    carried.apply_plain(&new, &mut again);
+    assert_eq!(again.confirmed.len(), 1, "copies wait until they are checked");
+    carried.apply_copies(&new, &mut again);
+    assert_eq!((&again.confirmed, &again.keep), (&d.confirmed, &d.keep));
+
+    // The same files, not identical any more: nothing about copies holds.
+    let mut l = Listing::default();
+    l.add_text("C:\\r", false, vec![(4, "a.txt".into()), (4, "a - Copy.txt".into()), (9, "b.bin".into()), (9, "bb.bin".into())]);
+    let (changed, mut none) = (Map::from_listing(l, "C:\\r", &Context::default(), 0, 0), Decisions::default());
+    marks().apply_copies(&changed, &mut none);
+    assert!(none.confirmed.is_empty() && none.keep.is_empty());
+}

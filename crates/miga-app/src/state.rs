@@ -198,6 +198,52 @@ pub fn toggle(map: &Map, id: NodeId, d: &mut Decisions, stamp: impl FnOnce() -> 
     Ok(Toggled::Nothing)
 }
 
+/// Marks by path, to put them on the map of a new analysis of the same folder.
+#[derive(Default)]
+pub struct Carried {
+    /// Folders, builds and caches.
+    plain: Vec<String>,
+    /// Verified copies.
+    copies: Vec<String>,
+    /// Copies the user keeps, and those that can go because of them.
+    kept: Vec<(String, Vec<String>)>,
+}
+
+impl Carried {
+    /// Adds the marks of `map`. Those still waiting from an earlier analysis stay.
+    pub fn collect(&mut self, map: &Map, d: &Decisions) {
+        for (&id, why) in &d.confirmed {
+            match why {
+                Confirm::Plain => self.plain.push(map.path(id)),
+                Confirm::Copy => self.copies.push(map.path(id)),
+                Confirm::Keeps(_) => {}
+            }
+        }
+        for (&group, &keep) in &d.keep {
+            let going = map.groups[group as usize].iter().filter(|m| d.confirmed.get(m) == Some(&Confirm::Keeps(keep)));
+            self.kept.push((map.path(keep), going.map(|&m| map.path(m)).collect()));
+        }
+    }
+
+    /// Marks again what needs no checking.
+    pub fn apply_plain(&mut self, map: &Map, d: &mut Decisions) {
+        d.confirmed.extend(self.plain.drain(..).filter_map(|p| Some((map.get(&p)?, Confirm::Plain))));
+    }
+
+    /// Marks again the copies that turned out to be identical this time too.
+    pub fn apply_copies(&mut self, map: &Map, d: &mut Decisions) {
+        let verified = self.copies.drain(..).filter_map(|p| map.get(&p)).filter(|&id| map.nodes[id].copy_verified);
+        d.confirmed.extend(verified.map(|id| (id, Confirm::Copy)));
+        for (keep, going) in self.kept.drain(..) {
+            let Some(keep) = map.get(&keep) else { continue };
+            let Some(group) = map.nodes[keep].group else { continue };
+            d.keep.insert(group, keep);
+            let same = going.iter().filter_map(|p| map.get(p)).filter(|&id| map.nodes[id].group == Some(group));
+            d.confirmed.extend(same.map(|id| (id, Confirm::Keeps(keep))));
+        }
+    }
+}
+
 /// Children of `id` with bytes, largest first.
 pub fn items(map: &Map, id: NodeId) -> Vec<NodeId> {
     let mut kids: Vec<NodeId> = map.kids(id).filter(|&c| map.nodes[c].bytes > 0).collect();

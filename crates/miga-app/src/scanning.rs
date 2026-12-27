@@ -19,17 +19,10 @@ impl Miga {
     /// Rescans `root` without leaving the map, then returns to `folder` (or its nearest
     /// surviving ancestor) with `summary` in front of the status.
     pub fn rescan(&mut self, root: PathBuf, folder: Option<String>, summary: String, cx: &mut Context<Self>) {
-        let carry = match &self.map {
-            Some(map) => self
-                .decisions
-                .confirmed
-                .iter()
-                .filter(|(_, c)| **c == crate::state::Confirm::Plain)
-                .map(|(&id, _)| map.path(id))
-                .collect(),
-            None => vec![],
-        };
-        self.rescanning = Some((folder, summary, carry));
+        if let Some(map) = &self.map {
+            self.carried.collect(map, &self.decisions);
+        }
+        self.rescanning = Some((folder, summary));
         self.start_scan(root, cx);
     }
 
@@ -74,6 +67,7 @@ impl Miga {
         self.scan_root = Some(root.clone());
         self.menu = None;
         if self.rescanning.is_none() {
+            self.carried = Default::default();
             self.lens.reset();
             self.lens.before = None;
             self.map = None;
@@ -123,7 +117,7 @@ impl Miga {
             Err(e) => {
                 self.job = None;
                 self.progress(miga_platform::Progress::None);
-                if let Some((_, summary, _)) = self.rescanning.take() {
+                if let Some((_, summary)) = self.rescanning.take() {
                     self.status = format!("{summary} · No se pudo actualizar el mapa. {e}").into();
                     self.map = None;
                     self.screen = Screen::Welcome;
@@ -142,7 +136,7 @@ impl Miga {
         self.base_status = summary_line(bytes, map.warnings, map.links, &scanned.usage_summary);
         self.status = self.base_status.clone().into();
         let mut root = map.root_id;
-        if let Some((folder, summary, carry)) = self.rescanning.take() {
+        if let Some((folder, summary)) = self.rescanning.take() {
             // After a move: keep the confirmations that still apply and return to the folder.
             self.status = format!("{summary} · {}", self.base_status).into();
             if let Some(path) = folder {
@@ -156,11 +150,7 @@ impl Miga {
                 }
             }
             self.decisions = Decisions::default();
-            for path in carry {
-                if let Some(id) = map.get(&path) {
-                    self.decisions.confirmed.insert(id, crate::state::Confirm::Plain);
-                }
-            }
+            self.carried.apply_plain(&map, &mut self.decisions);
             self.current = None;
             self.layout = None;
             self.prune_started = Some(std::time::Instant::now());
@@ -259,6 +249,7 @@ impl Miga {
                 this.exit_if_training(cx);
                 let (Some(groups), Some(map)) = (groups, this.map.as_mut()) else { return };
                 let found = map.apply_duplicates(&groups);
+                this.carried.apply_copies(map, &mut this.decisions);
                 let dup = if found > 0 {
                     format::plural(map.groups.len() as u64, "grupo de duplicados", "grupos de duplicados")
                 } else {
