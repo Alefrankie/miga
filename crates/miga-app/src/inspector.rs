@@ -11,6 +11,8 @@ use crate::{
 use gpui::{ClickEvent, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, div, point, prelude::*, px, relative};
 
 pub const WIDTH: f32 = 360.;
+/// With less room than this, only the buttons that mark and move are always in view.
+const LOW: f32 = 340.;
 
 pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
     if this.inspector_hidden {
@@ -97,10 +99,13 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
         let b = if safe { b } else { b.text_color(c.danger) };
         footer = footer.child(b.on_click(cx.listener(move |this, _, window, cx| this.request_recycle(id, window, cx))));
     }
+    // In a low window only what decides stays pinned, so the verdict above keeps in view.
+    let low = this.inspector_room() < px(LOW);
+    let mut more = div().flex().flex_wrap().gap(px(8.));
     if n.dir && Some(id) != this.current {
-        footer = footer.child(button("enter", "Abrir carpeta", false, c).on_click(cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));
+        more = more.child(button("enter", "Abrir carpeta", false, c).on_click(cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));
     }
-    footer = footer.child(
+    more = more.child(
         button("explorer", "Mostrar en el Explorador", false, c)
             .bg(gpui::transparent_black())
             .border_color(gpui::transparent_black())
@@ -109,6 +114,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
     );
     let hint = v.hint().or_else(|| (v.action.is_none() && !n.dir).then(|| "Miga no propone quitar este elemento.".to_string()));
 
+    let hint = hint.map(|h| div().text_size(px(12.)).text_color(c.muted).child(h));
+    let (pinned, inside) = if low { ((None, None), (Some(more), hint)) } else { ((Some(more), hint), (None, None)) };
     let panel = div()
         .id("inspector")
         // Clicks on the panel must not reach the tiles underneath.
@@ -135,10 +142,12 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
                 .flex_col()
                 .gap(px(10.))
                 .px(px(18.))
-                .child(div().flex().justify_between().gap(px(8.)).child(strong(n.name.to_string(), 16.).flex_1().min_w_0().truncate()).child(div().text_color(c.muted).child(format::size(n.bytes))))
+                .child(div().flex().justify_between().gap(px(8.)).child(crate::tooltip::lines(strong(n.name.to_string(), 16.).flex_1().min_w_0(), 1)).child(div().text_color(c.muted).child(format::size(n.bytes))))
                 .child(card)
                 .child(tabs)
-                .child(div().id("inspector-body").flex_none().when_some(body_height(this), |d, h| d.max_h(h).overflow_y_scroll()).child(body)),
+                .child(div().id("inspector-body").flex_none().when_some(body_height(this), |d, h| d.max_h(h).overflow_y_scroll()).child(body))
+                .children(inside.0)
+                .children(inside.1),
         )
         .child(
             div()
@@ -149,8 +158,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
                 .px(px(18.))
                 .pt(px(10.))
                 .pb(px(16.))
-                .child(footer)
-                .when_some(hint, |d, h| d.child(div().text_size(px(12.)).text_color(c.muted).child(h))),
+                .child(footer.children(pinned.0))
+                .children(pinned.1),
         );
     panel.into_any_element()
 }

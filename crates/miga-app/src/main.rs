@@ -32,7 +32,17 @@ mod viewer;
 mod welcome;
 mod workspace;
 
-use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Application, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+
+/// The window's inner size when it opens, and the least it can have: what a 1366×768 screen
+/// shows with text at 150 %.
+const WINDOW: Size<Pixels> = size(px(1140.), px(740.));
+const SMALLEST: Size<Pixels> = size(px(810.), px(430.));
+
+/// Whether the usual window fits in `screen`, with its title bar and the taskbar.
+fn fits(screen: Size<Pixels>) -> bool {
+    screen.width >= WINDOW.width && screen.height >= WINDOW.height + px(80.)
+}
 
 fn main() {
     // The app has no console, so panics go to %LOCALAPPDATA%\Miga\errores.log.
@@ -41,12 +51,14 @@ fn main() {
         store::log_error(&format!("{info}\n{trace}"));
     }));
     Application::new().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1140.), px(740.)), cx);
+        let bounds = Bounds::centered(None, WINDOW, cx);
+        // With large text or a small screen the usual window would not fit: fill the screen.
+        let fits = cx.primary_display().is_none_or(|d| fits(d.bounds().size));
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(if fits { WindowBounds::Windowed(bounds) } else { WindowBounds::Maximized(bounds) }),
                 titlebar: Some(TitlebarOptions { title: Some("Miga · Explorador de espacio".into()), ..Default::default() }),
-                window_min_size: Some(size(px(810.), px(600.))),
+                window_min_size: Some(SMALLEST),
                 ..Default::default()
             },
             |window, cx| {
@@ -94,3 +106,15 @@ fn main() {
     });
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_fills_a_screen_it_does_not_fit_in() {
+        let screen = |w: f32, h: f32, text: f32| size(px(w / text), px(h / text));
+        assert!(fits(screen(1920., 1080., 1.)) && fits(screen(1920., 1080., 1.25)));
+        assert!(!fits(screen(1920., 1080., 2.)), "text at 200 %");
+        assert!(!fits(screen(1366., 768., 1.)), "a small laptop");
+    }
+}

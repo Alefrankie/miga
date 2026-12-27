@@ -6,7 +6,7 @@ use crate::{
     state,
     verdict::verdict,
 };
-use gpui::{Bounds, DispatchPhase, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, point, prelude::*, px};
+use gpui::{Bounds, DispatchPhase, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, anchored, canvas, div, point, prelude::*, px};
 use std::{cell::Cell, rc::Rc};
 
 /// Where the map starts, below the bar.
@@ -160,15 +160,10 @@ fn menu(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
             .child(icon(glyph, 14.))
             .child(label)
     };
-    // The click position is in window coordinates; the menu lives in the workspace.
-    let origin = this.ws_bounds.get().origin;
     let mut list = div()
         .id("menu")
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .absolute()
-        .left(pos.x - origin.x)
-        .top(pos.y - origin.y)
         .min_w(px(210.)).p(px(5.)).rounded(px(8.)).bg(c.panel).border_2().border_color(c.overlay_edge).shadow_lg();
     if let Some(label) = v.button() {
         list = list.child(item("menu-confirm", '\u{E73E}', label, editable).on_click(cx.listener(move |this, _, _, cx| this.confirm(id, cx))));
@@ -188,7 +183,8 @@ fn menu(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
                     cx.notify();
                 }),
             )
-            .child(list)
+            // Near an edge it opens towards the inside.
+            .child(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(list))
             .into_any_element(),
     )
 }
