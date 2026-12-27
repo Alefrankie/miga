@@ -340,7 +340,8 @@ pub fn bar(this: &Miga, window: &Window, cx: &mut Cx) -> gpui::AnyElement {
         .cursor_text()
         .track_focus(&this.lens.focus)
         .on_key_down(cx.listener(Miga::search_key))
-        .tooltip(crate::tooltip::text("Buscar por nombre en todo el análisis (Ctrl+F)", c))
+        // Once inside, the hint would only cover what is being typed.
+        .when(!typing, |d| d.tooltip(crate::tooltip::text("Buscar por nombre en todo el análisis (Ctrl+F)", c)))
         .child(icon('\u{E721}', 12.).text_color(c.muted))
         // A long query shows its end, where one types.
         .child(
