@@ -160,6 +160,9 @@ impl Miga {
         self.base_status = summary_line(bytes, map.warnings, map.links, &scanned.usage_summary);
         self.status = self.base_status.clone().into();
         let mut root = map.root_id;
+        // Where the user is now, who may have gone on looking around during a rescan.
+        let place = |id: Option<miga_model::NodeId>| Some(self.map.as_ref()?.path(id?));
+        let (here, picked) = (place(self.current), place(self.selected));
         let mut recovered = 0;
         let changed;
         if let Some((folder, summary)) = self.rescanning.take() {
@@ -168,7 +171,7 @@ impl Miga {
                 self.base_status = format!("Actualizado a las {} · {}", chrono::Local::now().format("%H:%M"), self.base_status);
             }
             self.status = if summary.is_empty() { self.base_status.clone() } else { format!("{summary} · {}", self.base_status) }.into();
-            if let Some(path) = folder {
+            if let Some(path) = here.or(folder) {
                 let mut p = Some(path.as_str());
                 while let Some(candidate) = p {
                     if let Some(id) = map.get(candidate) {
@@ -205,10 +208,17 @@ impl Miga {
         self.decisions.usage = scanned.usage.keys().copied().collect();
         self.usage_owners = scanned.usage;
         self.thumbs.clear();
+        *self.facts.borrow_mut() = None;
+        self.lens.stale();
         self.restore_file_decisions();
         // Whoever went back to the start meanwhile stays there, with the map one click away.
         let home = self.screen == Screen::Welcome;
         self.show_map(root, cx);
+        if let (Some(path), Some(map)) = (picked, &self.map)
+            && let Some(id) = map.get(&path).filter(|&id| map.parent(id) == self.current)
+        {
+            self.selected = Some(id);
+        }
         self.screen = if home { Screen::Welcome } else { Screen::Map };
         self.progress(miga_platform::Progress::None);
         self.find_duplicates(shared, scanned.candidates, cx);
