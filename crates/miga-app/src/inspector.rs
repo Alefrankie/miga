@@ -116,6 +116,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
         .relative()
         .child(crate::progress::measure(this.inspector_size.clone()))
         .w(px(WIDTH))
+        .max_h(this.inspector_room().max(px(200.)))
         .flex()
         .flex_col()
         .rounded(px(16.))
@@ -125,16 +126,29 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
         .shadow_lg()
         .child(grip(this, c, cx))
         .child(
+            // In a low window this part scrolls, and the actions below stay in view.
             div()
+                .id("inspector-facts")
+                .min_h_0()
+                .overflow_y_scroll()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
                 .px(px(18.))
-                .pb(px(16.))
                 .child(div().flex().justify_between().gap(px(8.)).child(strong(n.name.to_string(), 16.).flex_1().min_w_0().truncate()).child(div().text_color(c.muted).child(format::size(n.bytes))))
                 .child(card)
                 .child(tabs)
-                .child(div().id("inspector-body").max_h(body_height(this)).overflow_y_scroll().child(body))
+                .child(div().id("inspector-body").flex_none().when_some(body_height(this), |d, h| d.max_h(h).overflow_y_scroll()).child(body)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .px(px(18.))
+                .pt(px(10.))
+                .pb(px(16.))
                 .child(footer)
                 .when_some(hint, |d, h| d.child(div().text_size(px(12.)).text_color(c.muted).child(h))),
         );
@@ -142,10 +156,11 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
 }
 
 /// Up to 300 px, less when the window is too low for the whole panel above the
-/// suggestions strip. 390 px is everything in the panel except the tab body.
-fn body_height(this: &Miga) -> gpui::Pixels {
+/// suggestions strip. 390 px is everything in the panel except the tab body. When not even
+/// 120 px are left, `None`: the panel scrolls as a whole instead of a scroll inside another.
+fn body_height(this: &Miga) -> Option<gpui::Pixels> {
     let free = this.ws_bounds.get().size.height - px(96. + 16. + 390.);
-    free.clamp(px(120.), px(300.))
+    (free >= px(120.)).then(|| free.min(px(300.)))
 }
 
 /// Drag handle; arrows move the inspector 16 px, Home or a double click put it back.
@@ -153,6 +168,7 @@ fn grip(this: &Miga, c: Palette, cx: &mut Cx) -> impl IntoElement {
     div()
         .id("grip")
         .track_focus(&this.grip_focus)
+        .flex_none()
         .h(px(22.))
         .flex()
         .items_center()

@@ -240,7 +240,7 @@ impl Render for Miga {
             Screen::Scanning => crate::progress::render(self, window, cx).into_any_element(),
             Screen::Map => crate::workspace::render(self, window, cx).into_any_element(),
         };
-        let header = crate::header::render(self, cx).into_any_element();
+        let header = crate::header::render(self, window, cx).into_any_element();
         let viewer = crate::viewer::render(self, cx);
         div()
             .relative()

@@ -8,7 +8,10 @@ use crate::{
 };
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 
-pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
+/// Narrower than this, the legend leaves its place to the way back and the buttons.
+const ROOMY: f32 = 1060.;
+
+pub fn render(this: &Miga, window: &gpui::Window, cx: &mut Cx) -> impl IntoElement {
     let c = this.colors;
     let mut bar = div()
         .flex()
@@ -67,7 +70,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     } else {
         bulk.opacity(0.45)
     };
-    bar.child(div().flex().gap(px(14.)).when(this.screen != Screen::Map || this.lens.verdict_colors(), |d| d.children(legend)))
+    let roomy = window.viewport_size().width >= px(ROOMY);
+    bar.child(div().flex().gap(px(14.)).when(roomy && (this.screen != Screen::Map || this.lens.verdict_colors()), |d| d.children(legend)))
         .child(bulk)
         .child(
             div()

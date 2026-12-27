@@ -32,6 +32,11 @@ impl Miga {
         crate::store::save_inspector(self.inspector_at.map(|p| (f32::from(p.x), f32::from(p.y))));
     }
 
+    /// The room between the bar and the strip.
+    pub(crate) fn inspector_room(&self) -> Pixels {
+        self.ws_bounds.get().size.height - TOP - self.lens.below() - px(12.)
+    }
+
     /// Keeps the inspector inside the workspace, 8 px from the edges and clear of the
     /// bar and the strip below the map.
     pub(crate) fn clamp_inspector(&self, at: Point<Pixels>) -> Point<Pixels> {
