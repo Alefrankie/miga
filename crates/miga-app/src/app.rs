@@ -309,6 +309,7 @@ impl Render for Miga {
                 div()
                     .flex()
                     .justify_between()
+                    .gap(px(16.))
                     .px(px(16.))
                     .py(px(5.))
                     .bg(c.panel)
@@ -316,7 +317,7 @@ impl Render for Miga {
                     .border_color(c.line)
                     .text_color(c.muted)
                     .text_size(px(12.))
-                    .child(div().flex_1().min_w_0().truncate().child(self.status.clone()))
+                    .child(crate::tooltip::lines(div().flex_1().min_w_0(), 1).child(self.status.clone()))
                     .child("Papelera de Windows"),
             )
             .children(viewer)
