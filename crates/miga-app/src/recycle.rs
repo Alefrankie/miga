@@ -139,6 +139,12 @@ pub struct JobState {
 
 /// Checks and moves every item, one at a time so progress can be shown.
 pub fn run(job: &Job, items: Vec<Item>, installed: &HashMap<String, String>) {
+    run_with(job, items, installed, |path| trash::delete(path).map_err(|e| e.to_string()));
+}
+
+fn run_with(job: &Job, items: Vec<Item>, installed: &HashMap<String, String>, delete: impl Fn(&Path) -> Result<(), String> + std::panic::RefUnwindSafe) {
+    // Copies that stay because an identical one already went.
+    let mut kept: Vec<PathBuf> = vec![];
     // What Windows has loaded right now, not when the map was built.
     let loaded: Vec<String> =
         miga_platform::loaded_modules().processes.into_iter().flat_map(|p| p.modules).map(|m| m.to_string_lossy().into_owned()).collect();
@@ -146,16 +152,25 @@ pub fn run(job: &Job, items: Vec<Item>, installed: &HashMap<String, String>) {
         let text = item.path.to_string_lossy();
         let in_use = loaded.iter().any(|m| miga_model::rules::same(m, &text) || starts_within(m, &text));
         // A panic inside the shell call must not leave the job unfinished.
-        let outcome = if in_use { Err("Elemento en uso o protegido.".to_string()) } else { check(&item, installed) }.and_then(|()| {
-            std::panic::catch_unwind(|| trash::delete(&item.path))
-                .map_err(|_| "Windows no pudo mover el elemento.".to_string())?
-                .map_err(|e| e.to_string())
+        let holds_kept = kept.iter().map(|k| k.to_string_lossy()).any(|k| miga_model::rules::same(&k, &text) || starts_within(&k, &text));
+        let ready = if in_use {
+            Err("Elemento en uso o protegido.".to_string())
+        } else if holds_kept {
+            Err("Guarda la única copia que queda de algo que acabas de mover.".to_string())
+        } else {
+            check(&item, installed)
+        };
+        let outcome = ready.and_then(|()| {
+            std::panic::catch_unwind(|| delete(&item.path)).unwrap_or_else(|_| Err("Windows no pudo mover el elemento.".to_string()))
         });
         let left = item.path.exists();
         let mut s = job.state.lock().unwrap();
         s.done += 1;
         match outcome {
-            Ok(()) if !left => s.gone.push((item.id, Instant::now())),
+            Ok(()) if !left => {
+                s.gone.push((item.id, Instant::now()));
+                kept.extend(item.twin);
+            }
             Ok(()) => s.failed.push((item.id, "Windows no movió el elemento.".into())),
             Err(e) => s.failed.push((item.id, e)),
         }
@@ -198,6 +213,26 @@ mod tests {
         assert!(starts_within("C:\\Apps\\Tool\\x", "c:\\apps\\tool"));
         assert!(!starts_within("C:\\Apps\\Toolbox", "C:\\Apps\\Tool"));
         assert!(!starts_within("C:\\Apps\\Tool", "C:\\Apps\\Tool"));
+    }
+
+    /// Marking a copy and also the folder that holds the one to keep must not lose both.
+    #[test]
+    fn one_of_the_identical_copies_always_stays() {
+        let dir = std::env::temp_dir().join(format!("miga-twin-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("carpeta")).unwrap();
+        let (copy, keep) = (dir.join("a.txt"), dir.join("carpeta").join("a.txt"));
+        std::fs::write(&copy, "hola").unwrap();
+        std::fs::write(&keep, "hola").unwrap();
+        let items = vec![
+            Item { id: 1, path: copy.clone(), dir: false, bytes: 4, twin: Some(keep.clone()), stamp: None },
+            Item { id: 2, path: dir.join("carpeta"), dir: true, bytes: 4, twin: None, stamp: None },
+        ];
+        let job = Job { started: Instant::now(), total: 2, state: Mutex::default(), ids: vec![1, 2] };
+        run_with(&job, items, &HashMap::new(), |p| if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| e.to_string()));
+        let s = job.state.lock().unwrap();
+        assert!(!copy.exists() && keep.exists(), "{:?}", s.failed);
+        assert_eq!((s.gone.len(), s.failed.len(), s.finished), (1, 1, true));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
