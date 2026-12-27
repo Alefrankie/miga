@@ -27,6 +27,14 @@ impl Miga {
         self.start_scan(root, cx);
     }
 
+    /// Analyses the folder on screen again, without leaving it.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(map) = self.map.as_ref().filter(|_| self.editable()) else { return };
+        let (root, folder) = (map.root.clone(), self.current.map(|c| map.path(c)));
+        self.rescan(root.clone().into(), folder, String::new(), false, cx);
+        self.status = format!("Volviendo a analizar {root}…").into();
+    }
+
     pub fn pick_folder(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn(async move |this, cx| {
@@ -186,6 +194,7 @@ impl Miga {
             self.base_status = format!("{text} · {}", self.base_status);
         }
         self.recents = store::remember(&map.root, bytes);
+        self.analysed = chrono::Local::now();
         // `MIGA_BENCH=<file>`: record how long the walk and model took, for benchmarks.
         if let Some(file) = std::env::var_os("MIGA_BENCH") {
             let line = format!("map_ms={} nodes={}\n", shared.started.elapsed().as_millis(), map.nodes.len());

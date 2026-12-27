@@ -29,8 +29,12 @@ pub fn render(this: &Miga, window: &gpui::Window, cx: &mut Cx) -> impl IntoEleme
     {
         let n = &map.nodes[cur];
         bar = bar.child(
-            div().text_color(c.muted).text_size(px(12.)).child(format!("{} · {} elementos", format::size(n.bytes), n.children.len())),
+            div().text_color(c.muted).text_size(px(12.)).child(format!("{} · {}", format::size(n.bytes), format::plural(n.children.len() as u64, "elemento", "elementos"))),
         );
+        let ready = this.editable();
+        let when = format::when(this.analysed, chrono::Local::now());
+        let again = tool("refresh", '\u{E72C}', format!("Volver a analizar (F5) · Analizado: {when}"), c).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+        bar = bar.child(if ready { again } else { again.opacity(0.45) });
     }
     let legend = [State::Safe, State::Review, State::Keep].map(|s| {
         let color = match s {
@@ -51,7 +55,7 @@ pub fn render(this: &Miga, window: &gpui::Window, cx: &mut Cx) -> impl IntoEleme
     let label = match ids.len() {
         0 => "Mover seleccionados a la Papelera".to_string(),
         1 => format!("Revisar 1 seleccionado · {}", format::size(bytes)),
-        n => format!("Revisar {n} seleccionados · {}", format::size(bytes)),
+        n => format!("Revisar {} seleccionados · {}", format::count(n as u64), format::size(bytes)),
     };
     let bulk = div()
         .id("bulk-recycle")
@@ -73,25 +77,28 @@ pub fn render(this: &Miga, window: &gpui::Window, cx: &mut Cx) -> impl IntoEleme
     let roomy = window.viewport_size().width >= px(ROOMY);
     bar.child(div().flex().gap(px(14.)).when(roomy && (this.screen != Screen::Map || this.lens.verdict_colors()), |d| d.children(legend)))
         .child(bulk)
-        .child(
-            div()
-                .id("theme")
-                .w(px(34.))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .border_2()
-                .border_color(gpui::transparent_black())
-                .tab_index(0)
-                .focus(|s| s.border_color(c.accent))
-                .cursor_pointer()
-                .hover(|s| s.bg(c.hover))
-                .tooltip(crate::tooltip::text(tip, c))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx)))
-                .child(icon(glyph, 16.)),
-        )
+        .child(tool("theme", glyph, tip, c).on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))))
+}
+
+/// An icon button of the header.
+fn tool(id: &'static str, glyph: char, tip: impl Into<gpui::SharedString>, c: crate::theme::Palette) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w(px(34.))
+        .h(px(30.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .border_2()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .focus(|s| s.border_color(c.accent))
+        .cursor_pointer()
+        .hover(|s| s.bg(c.hover))
+        .tooltip(crate::tooltip::text(tip, c))
+        .child(icon(glyph, 16.))
 }
 
 fn crumbs(this: &Miga, cx: &mut Cx) -> impl IntoElement {

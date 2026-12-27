@@ -12,7 +12,7 @@ use std::collections::HashMap;
 impl Miga {
     /// Tab and Shift+Tab move between controls and Escape cancels the analysis. On the map,
     /// arrows select tiles, Space confirms the selected one, Delete asks to move it and Ctrl+F
-    /// searches.
+    /// searches. F5 analyses the folder again.
     pub fn screen_key(&mut self, key: &gpui::Keystroke, window: &mut gpui::Window, cx: &mut Cx) {
         match (key.key.as_str(), self.screen) {
             ("tab", Screen::Welcome | Screen::Scanning) => {
@@ -21,6 +21,7 @@ impl Miga {
                     crate::welcome::reveal_focus(cx);
                 }
             }
+            ("f5", Screen::Map) => self.refresh(cx),
             ("escape", Screen::Scanning) => self.cancel_scan(cx),
             ("f", Screen::Map) if key.modifiers.control && self.dialog.is_none() && self.viewer.is_none() => window.focus(&self.lens.focus),
             ("tab", Screen::Map) if self.dialog.is_none() && self.viewer.is_none() => {

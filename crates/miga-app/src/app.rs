@@ -90,6 +90,8 @@ pub struct Miga {
     pub rescanning: Option<(Option<String>, String)>,
     /// The rescan follows something Miga did, not the user asking for a fresh look.
     pub after_move: bool,
+    /// When the map on screen was made.
+    pub analysed: chrono::DateTime<chrono::Local>,
     /// Marks of the map before a rescan, waiting for what they need to hold on the new one.
     pub carried: crate::state::Carried,
     /// Full-window image viewer.
@@ -165,6 +167,7 @@ impl Miga {
             map_tweens: crate::anim::Tweens::new(Duration::from_millis(580), Duration::from_millis(460)),
             rescanning: None,
             after_move: false,
+            analysed: chrono::Local::now(),
             carried: Default::default(),
             viewer: None,
             grip_focus: cx.focus_handle(),

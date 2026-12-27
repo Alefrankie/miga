@@ -209,6 +209,7 @@ fn recents(this: &Miga, cx: &mut Cx) -> Option<impl IntoElement> {
     list = list.child(strong("Recientes", 14.).px(px(10.)).pb(px(6.)));
     for (i, r) in this.recents.iter().take(5).enumerate() {
         let path = PathBuf::from(&r.path);
+        let open = this.map.as_ref().is_some_and(|m| m.root.eq_ignore_ascii_case(&r.path));
         let name = if r.path.chars().count() > 28 {
             path.file_name().map_or(r.path.clone(), |n| n.to_string_lossy().into_owned())
         } else {
@@ -228,7 +229,7 @@ fn recents(this: &Miga, cx: &mut Cx) -> Option<impl IntoElement> {
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
                 .focus(|s| s.border_color(c.accent))
-                .tooltip(crate::tooltip::text(format!("Volver a analizar {}", r.path), c))
+                .tooltip(crate::tooltip::text(format!("{} {}", if open { "Seguir con" } else { "Volver a analizar" }, r.path), c))
                 .on_click(cx.listener(move |this, _, _, cx| this.scan_from_welcome(path.clone(), cx)))
                 .child(
                     div()
