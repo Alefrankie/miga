@@ -48,6 +48,8 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
                 .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .cursor_pointer()
                 .hover(|s| s.text_color(c.ink))
+                .tab_index(0)
+                .focus(|s| s.bg(c.soft).text_color(c.ink))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.tab = tab;
                     cx.notify();
@@ -65,6 +67,11 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
                 let (p, name) = (path.clone(), n.name.to_string());
                 div()
                     .id("preview")
+                    .border_2()
+                    .border_color(gpui::transparent_black())
+                    .rounded(px(8.))
+                    .tab_index(0)
+                    .focus(|s| s.border_color(c.accent))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(p.clone(), name.clone(), cx)))
                     .child(preview)
@@ -88,7 +95,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> gpui::AnyElement {
         // Primary once confirmed; before that it reads as a warning.
         let b = button(("recycle", id), "Mover a la Papelera", safe, c);
         let b = if safe { b } else { b.text_color(c.danger) };
-        footer = footer.child(b.on_click(cx.listener(move |this, _, _, cx| this.request_recycle(id, cx))));
+        footer = footer.child(b.on_click(cx.listener(move |this, _, window, cx| this.request_recycle(id, window, cx))));
     }
     if n.dir && Some(id) != this.current {
         footer = footer.child(button("enter", "Abrir carpeta", false, c).on_click(cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));
@@ -293,8 +300,12 @@ fn summary(this: &Miga, id: usize, cur: usize, path: &str, cx: &mut Cx) -> gpui:
                     .px(px(6.))
                     .py(px(4.))
                     .rounded(px(6.))
+                    .border_2()
+                    .border_color(gpui::transparent_black())
                     .cursor_pointer()
                     .hover(|s| s.bg(c.hover))
+                    .tab_index(0)
+                    .focus(|s| s.border_color(c.accent))
                     .on_click(cx.listener(move |this, _, _, cx| this.reveal(k, cx)))
                     .child(div().size(px(9.)).rounded(px(3.)).bg(fill))
                     .child(div().flex_1().min_w_0().truncate().child(map.nodes[k].name.to_string()))
@@ -305,11 +316,12 @@ fn summary(this: &Miga, id: usize, cur: usize, path: &str, cx: &mut Cx) -> gpui:
     out.child(div().text_size(px(12.)).text_color(c.muted).child(path.to_string())).into_any_element()
 }
 
+/// The shared button, which Tab reaches.
 pub fn button(id: impl Into<gpui::ElementId>, text: &'static str, primary: bool, c: Palette) -> gpui::Stateful<gpui::Div> {
-    let b = div().id(id).px(px(14.)).py(px(8.)).rounded(px(8.)).border_2().cursor_pointer().whitespace_nowrap().child(text);
+    let b = div().id(id).px(px(14.)).py(px(8.)).rounded(px(8.)).border_2().cursor_pointer().whitespace_nowrap().tab_index(0).child(text);
     if primary {
-        b.bg(c.accent).border_color(c.accent).text_color(c.on_accent).font_weight(FontWeight::SEMIBOLD).hover(|s| s.opacity(0.9))
+        b.bg(c.accent).border_color(c.accent).text_color(c.on_accent).font_weight(FontWeight::SEMIBOLD).hover(|s| s.opacity(0.9)).focus(|s| s.border_color(c.ink))
     } else {
-        b.bg(c.panel).border_color(c.line).hover(|s| s.bg(c.hover))
+        b.bg(c.panel).border_color(c.line).hover(|s| s.bg(c.hover)).focus(|s| s.border_color(c.accent))
     }
 }

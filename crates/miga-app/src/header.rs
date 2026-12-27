@@ -15,7 +15,7 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
         .items_center()
         .gap(px(16.))
         .px(px(20.))
-        .py(px(10.))
+        .py(px(8.))
         .bg(c.panel)
         .border_b_1()
         .border_color(c.line)
@@ -55,13 +55,15 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
         .px(px(16.))
         .py(px(8.))
         .rounded(px(10.))
+        .border_2()
+        .border_color(gpui::transparent_black())
         .bg(c.accent)
         .text_color(c.on_accent)
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .child(label);
     let bulk = if enabled {
-        bulk.cursor_pointer().hover(|s| s.opacity(0.9)).on_click(cx.listener(|this, _, _, cx| this.request_bulk(cx)))
+        bulk.cursor_pointer().hover(|s| s.opacity(0.9)).tab_index(0).focus(|s| s.border_color(c.ink)).on_click(cx.listener(|this, _, window, cx| this.request_bulk(window, cx)))
     } else {
         bulk.opacity(0.45)
     };
@@ -76,6 +78,10 @@ pub fn render(this: &Miga, cx: &mut Cx) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
+                .border_2()
+                .border_color(gpui::transparent_black())
+                .tab_index(0)
+                .focus(|s| s.border_color(c.accent))
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
                 .tooltip(crate::tooltip::text(tip, c))
@@ -95,10 +101,12 @@ fn crumbs(this: &Miga, cx: &mut Cx) -> impl IntoElement {
     }
     chain.reverse();
     for (i, id) in chain.iter().copied().enumerate() {
-        let text = if i == 0 { map.root.clone() } else { map.nodes[id].name.to_string() };
+        // A long route would be cut before its end, the part that tells folders apart.
+        let text = if i == 0 && map.root.chars().count() <= 28 { map.root.clone() } else { map.nodes[id].name.to_string() };
         row = row.child(div().text_color(c.muted).mx(px(2.)).child("›"));
         let last = id == cur;
-        row = row.child(crumb(("crumb", id), text, last, c, cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx))));
+        let step = crumb(("crumb", id), text, last, c, cx.listener(move |this, _, _, cx| this.show_map(Some(id), cx)));
+        row = row.child(step.tooltip(crate::tooltip::text(map.path(id), c)));
     }
     row
 }
@@ -109,8 +117,8 @@ fn crumb(
     current: bool,
     c: crate::theme::Palette,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    let label = div().id(id).px(px(6.)).py(px(4.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(c.hover)).whitespace_nowrap();
+) -> gpui::Stateful<gpui::Div> {
+    let label = div().id(id).px(px(6.)).py(px(4.)).rounded(px(6.)).border_2().border_color(gpui::transparent_black()).tab_index(0).focus(|s| s.border_color(c.accent)).cursor_pointer().hover(|s| s.bg(c.hover)).whitespace_nowrap();
     let label = if current { label.text_color(c.ink).font_weight(FontWeight::SEMIBOLD) } else { label.text_color(c.muted) };
     label.on_click(on_click).child(text.into())
 }

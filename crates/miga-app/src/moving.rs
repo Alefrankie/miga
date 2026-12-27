@@ -6,9 +6,11 @@ use crate::{
     recycle::{self, Job, JobState},
     state::can_recycle,
     store, system,
+    tooltip::lines,
     verdict::verdict,
 };
-use miga_model::NodeId;
+use gpui::{FocusHandle, ScrollStrategy, UniformListScrollHandle, Window, uniform_list};
+use miga_model::{Map, NodeId};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -19,9 +21,36 @@ pub struct Dialog {
     pub ids: Vec<NodeId>,
     pub heading: String,
     pub summary: String,
+    /// Where each item was when the dialog opened: what the person reads and agrees to.
     pub paths: Vec<String>,
+    pub bytes: Vec<u64>,
     pub selected: Vec<bool>,
+    /// Row of the list the keyboard is on.
+    row: usize,
+    scroll: UniformListScrollHandle,
+    list: FocusHandle,
+    cancel: FocusHandle,
+    accept: FocusHandle,
+    /// What had the focus, to give it back.
+    back: Option<FocusHandle>,
 }
+
+impl Dialog {
+    fn chosen(&self) -> usize {
+        self.selected.iter().filter(|&&s| s).count()
+    }
+}
+
+/// The items of `ids` left ticked, as long as they are still what the dialog showed: a node
+/// number means something else, or nothing, on another map.
+fn agreed(map: &Map, ids: &[NodeId], paths: &[String], selected: &[bool]) -> Vec<NodeId> {
+    let shown = ids.iter().zip(paths).zip(selected);
+    shown.filter(|((id, path), ticked)| **ticked && map.get(path) == Some(**id)).map(|((&id, _), _)| id).collect()
+}
+
+/// Height of a row of the list, and how many are seen without scrolling.
+const ROW: f32 = 30.;
+const ROWS: usize = 6;
 
 /// The confirmation dialog, centred over a dimmed workspace.
 pub fn render_dialog(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
@@ -46,42 +75,57 @@ pub fn render_dialog(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
                 .tooltip(crate::tooltip::text("Cerrar", c))
-                .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
                 .child(icon('\u{E711}', 12.)),
         );
-    let paths = div()
-        .id("dialog-paths")
-        .max_h(px(180.))
-        .overflow_y_scroll()
-        .p(px(10.))
-        .rounded(px(8.))
-        .bg(c.panel)
-        .font_family("Consolas")
-        .text_size(px(12.))
-        .children(d.paths.iter().enumerate().map(|(index, p)| {
-            let selected = d.selected[index];
-            div().id(("dialog-item", index)).flex().items_center().gap(px(8.))
-                .cursor_pointer().py(px(4.))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(dialog) = &mut this.dialog {
-                        dialog.selected[index] = !dialog.selected[index];
-                        cx.notify();
-                    }
-                }))
-                .child(if selected { "☑" } else { "☐" }).child(p.clone())
-        }));
+    // Only the rows in view are built: a selection can hold thousands.
+    let rows = uniform_list("dialog-paths", d.ids.len(), cx.processor(|this: &mut Miga, range: std::ops::Range<usize>, window, cx| {
+        let c = this.colors;
+        let Some(d) = &this.dialog else { return vec![] };
+        let typing = d.list.is_focused(window);
+        range
+            .map(|index| {
+                let (path, ticked) = (&d.paths[index], d.selected[index]);
+                let name = miga_model::rules::name(path);
+                let place = path[..path.len() - name.len()].trim_end_matches('\\').to_string();
+                div()
+                    .id(("dialog-item", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(ROW))
+                    .w_full()
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .border_2()
+                    .border_color(if typing && d.row == index { c.accent } else { gpui::transparent_black() })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c.hover))
+                    .tooltip(crate::tooltip::text(path.clone(), c))
+                    .on_click(cx.listener(move |this, _, _, cx| this.tick(index, cx)))
+                    .child(icon(if ticked { '\u{E73A}' } else { '\u{E739}' }, 14.).flex_none().text_color(if ticked { c.accent } else { c.muted }))
+                    .child(lines(div().flex_none().max_w(px(230.)).when(!ticked, |d| d.text_color(c.muted)), 1).child(name.to_string()))
+                    .child(lines(div().flex_1().min_w_0().text_size(px(12.)).text_color(c.muted), 1).child(place))
+                    .child(div().flex_none().text_size(px(12.)).text_color(c.muted).child(format::size(d.bytes[index])))
+            })
+            .collect()
+    }))
+    .track_scroll(d.scroll.clone())
+    .h(px(ROW * d.ids.len().min(ROWS) as f32));
+    let count = d.chosen();
+    let total: u64 = d.bytes.iter().zip(&d.selected).filter(|(_, s)| **s).map(|(b, _)| b).sum();
     let cancel = crate::inspector::button("dialog-cancel", "Cancelar", false, c)
         .min_w(px(90.))
-        .border_color(c.accent)
-        .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx)));
-    let count = d.selected.iter().filter(|&&selected| selected).count();
-    let accept = crate::inspector::button("dialog-accept", "Mover seleccionados a la Papelera", false, c)
+        .track_focus(&d.cancel)
+        .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)));
+    let accept = crate::inspector::button("dialog-accept", "Mover a la Papelera", false, c)
         .text_color(c.danger)
-        .border_color(c.danger)
-        .on_click(cx.listener(|this, _, _, cx| this.accept_dialog(cx)));
+        .track_focus(&d.accept)
+        .when(count == 0, |b| b.opacity(0.48))
+        .on_click(cx.listener(|this, _, window, cx| this.accept_dialog(window, cx)));
     let card = div()
         .id("dialog")
-        .w(px(510.))
+        .w(px(560.))
         .flex()
         .flex_col()
         .gap(px(14.))
@@ -94,8 +138,8 @@ pub fn render_dialog(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(header)
         .child(div().text_color(c.muted).children(d.summary.lines().map(|l| div().child(l.to_string()))))
-        .child(format!("Seleccionados para mover: {count} de {}", d.ids.len()))
-        .child(paths)
+        .child(crate::app::strong(format!("Seleccionados para mover: {count} de {} · {}", d.ids.len(), format::size(total)), 13.))
+        .child(div().id("dialog-list").track_focus(&d.list).p(px(6.)).rounded(px(8.)).bg(c.panel).child(rows))
         .child(div().flex().justify_end().gap(px(10.)).child(cancel).child(accept));
     Some(
         div()
@@ -121,7 +165,7 @@ impl Miga {
     }
 
     /// `requestRecycle`: asks before moving one item.
-    pub fn request_recycle(&mut self, id: NodeId, cx: &mut Cx) {
+    pub fn request_recycle(&mut self, id: NodeId, window: &mut Window, cx: &mut Cx) {
         let Some(map) = &self.map else { return };
         if !self.editable() || !can_recycle(map, id, &self.decisions) {
             return;
@@ -133,37 +177,97 @@ impl Miga {
         }
         self.selected = Some(id);
         self.menu = None;
-        self.dialog = Some(Dialog { ids: vec![id], heading: "Mover a la Papelera".into(), summary, paths: vec![map.path(id)], selected: vec![true] });
-        cx.notify();
+        self.open_dialog(vec![id], "Mover a la Papelera", summary, window, cx);
     }
 
     /// `requestBulkRecycle`: asks before moving every confirmed item.
-    pub fn request_bulk(&mut self, cx: &mut Cx) {
+    pub fn request_bulk(&mut self, window: &mut Window, cx: &mut Cx) {
         let (ids, _) = self.bulk_selection();
-        let Some(map) = &self.map else { return };
         if ids.is_empty() || !self.editable() {
             return;
         }
-        let paths = ids.iter().map(|&i| map.path(i)).collect();
-        self.dialog = Some(Dialog {
-            heading: "Revisar elementos para mover".into(),
-            summary: "Desmarca los elementos que quieras conservar. Solo se moverán los marcados.".into(),
+        let summary = "Desmarca los elementos que quieras conservar. Solo se moverán los marcados.".into();
+        self.open_dialog(ids, "Revisar elementos para mover", summary, window, cx);
+    }
+
+    /// Asks about `ids`, with the keyboard on the way back.
+    fn open_dialog(&mut self, ids: Vec<NodeId>, heading: &str, summary: String, window: &mut Window, cx: &mut Cx) {
+        let Some(map) = &self.map else { return };
+        let dialog = Dialog {
+            heading: heading.into(),
+            summary,
+            paths: ids.iter().map(|&i| map.path(i)).collect(),
+            bytes: ids.iter().map(|&i| map.nodes[i].bytes).collect(),
             selected: vec![true; ids.len()],
             ids,
-            paths,
-        });
+            row: 0,
+            scroll: UniformListScrollHandle::new(),
+            list: cx.focus_handle(),
+            cancel: cx.focus_handle(),
+            accept: cx.focus_handle(),
+            back: window.focused(cx),
+        };
+        window.focus(&dialog.cancel);
+        self.dialog = Some(dialog);
         cx.notify();
     }
 
-    pub fn close_dialog(&mut self, cx: &mut Cx) {
-        self.dialog = None;
+    fn tick(&mut self, index: usize, cx: &mut Cx) {
+        if let Some(d) = &mut self.dialog {
+            d.selected[index] = !d.selected[index];
+            d.row = index;
+            cx.notify();
+        }
+    }
+
+    /// Keys while the dialog is open. Tab goes round its controls and never leaves it; on the
+    /// list, arrows choose a row and Space ticks it. Enter and Space press the focused button.
+    pub fn dialog_key(&mut self, key: &gpui::Keystroke, window: &mut Window, cx: &mut Cx) {
+        let Some(d) = &mut self.dialog else { return };
+        let last = d.ids.len() - 1;
+        let row = match key.key.as_str() {
+            "escape" => return self.close_dialog(window, cx),
+            "tab" => {
+                let stops = [&d.list, &d.cancel, &d.accept];
+                let at = stops.iter().position(|s| s.is_focused(window)).unwrap_or(0);
+                window.focus(stops[(at + if key.modifiers.shift { 2 } else { 1 }) % 3]);
+                return cx.notify();
+            }
+            _ if !d.list.is_focused(window) => return,
+            "space" => {
+                let row = d.row;
+                return self.tick(row, cx);
+            }
+            "up" => d.row.saturating_sub(1),
+            "down" => (d.row + 1).min(last),
+            "pageup" => d.row.saturating_sub(ROWS),
+            "pagedown" => (d.row + ROWS).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        d.row = row;
+        d.scroll.scroll_to_item(row, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
+        if let Some(d) = self.dialog.take() {
+            window.focus(d.back.as_ref().unwrap_or(&self.focus));
+        }
         cx.notify();
     }
 
     /// `beginRecycle`: moves the dialog's items in the background.
-    pub fn accept_dialog(&mut self, cx: &mut Cx) {
+    pub fn accept_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
+        // With nothing ticked there is nothing to accept: the dialog stays.
+        if self.dialog.as_ref().is_none_or(|d| d.chosen() == 0) {
+            return;
+        }
         let (Some(dialog), Some(map)) = (self.dialog.take(), &self.map) else { return };
-        let ids: Vec<_> = dialog.ids.into_iter().zip(dialog.selected).filter_map(|(id, selected)| selected.then_some(id)).collect();
+        // The button that opened it is about to go.
+        window.focus(&self.focus);
+        let ids = agreed(map, &dialog.ids, &dialog.paths, &dialog.selected);
         if ids.is_empty() {
             cx.notify();
             return;
@@ -210,14 +314,15 @@ impl Miga {
         self.remember_moved(&s);
         drop(s);
         if moved.is_empty() {
-            self.status = format!("No se movieron elementos | {first_error}").into();
+            self.status = format!("No se movió nada. {first_error}").into();
             cx.notify();
             return;
         }
         let summary = if moved.len() == 1 && skipped == 0 {
             "Movido a la Papelera".to_string()
         } else {
-            format!("Movidos a la Papelera: {} | Omitidos: {skipped}", moved.len())
+            let why = if skipped > 0 { format!(". {first_error}") } else { String::new() };
+            format!("Movidos a la Papelera: {} · Omitidos: {skipped}{why}", moved.len())
         };
         let Some(map) = &mut self.map else { return };
         for &id in &moved {
@@ -257,7 +362,30 @@ impl Miga {
         }
         self.prune_started = Some(Instant::now());
         let bytes = map.root_id.map_or(0, |r| map.nodes[r].bytes);
-        self.status = format!("{summary} | Tamaño lógico · {}", format::size(bytes)).into();
+        self.status = format!("{summary} · Quedan {}", format::size(bytes)).into();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use miga_model::{Context, Listing};
+
+    fn map(root: &str, files: &[&str]) -> Map {
+        let mut l = Listing::default();
+        l.add_text(root, false, files.iter().map(|f| (1, (*f).into())).collect());
+        Map::from_listing(l, root, &Context::default(), 0, 0)
+    }
+
+    #[test]
+    fn only_what_the_dialog_showed_is_moved() {
+        let old = map("C:\\uno", &["a", "b", "c"]);
+        let paths: Vec<String> = ["C:\\uno\\a", "C:\\uno\\c"].map(String::from).into();
+        let ids: Vec<NodeId> = paths.iter().map(|p| old.get(p).unwrap()).collect();
+        assert_eq!(agreed(&old, &ids, &paths, &[true, true]), ids);
+        assert_eq!(agreed(&old, &ids, &paths, &[false, true]), ids[1..], "only what is ticked");
+        assert!(agreed(&map("C:\\dos", &["x", "y", "z"]), &ids, &paths, &[true, true]).is_empty(), "the same numbers are other files there");
+        assert!(agreed(&map("C:\\uno", &[]), &ids, &paths, &[true, true]).is_empty(), "and may not even exist");
     }
 }

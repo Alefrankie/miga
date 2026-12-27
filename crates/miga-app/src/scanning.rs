@@ -53,6 +53,12 @@ impl Miga {
             cx.notify();
             return;
         }
+        // A move still running works on this map, and its result has to be noted on it.
+        if self.recycle.is_some() || self.lens.restoring {
+            self.status = "Espera a que termine el movimiento antes de analizar otra carpeta.".into();
+            cx.notify();
+            return;
+        }
         // The user asked for another folder: a silent rescan still running no longer matters.
         self.rescanning = None;
         self.start_scan(path, cx);
@@ -66,6 +72,7 @@ impl Miga {
         self.job = Some(shared.clone());
         self.scan_root = Some(root.clone());
         self.menu = None;
+        self.dialog = None;
         if self.rescanning.is_none() {
             self.carried = Default::default();
             self.lens.reset();

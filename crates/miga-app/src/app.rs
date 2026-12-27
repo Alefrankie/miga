@@ -112,6 +112,9 @@ impl Miga {
             .unwrap_or_else(|| matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark));
         let focus = cx.focus_handle();
         window.focus(&focus);
+        // A focused control that goes away, such as the button of something just moved, gives the
+        // keyboard back to the map.
+        cx.on_focus_lost(window, |this, window, _| window.focus(&this.focus)).detach();
         let hwnd = {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             HasWindowHandle::window_handle(window).ok().and_then(|h| match h.as_raw() {
@@ -173,7 +176,7 @@ impl Miga {
 
     /// A map is on screen and no walk is running, so confirmations are allowed.
     pub fn editable(&self) -> bool {
-        self.map.is_some() && self.screen == Screen::Map && self.recycle.is_none() && self.rescanning.is_none() && self.dialog.is_none()
+        self.map.is_some() && self.screen == Screen::Map && self.recycle.is_none() && self.rescanning.is_none() && self.dialog.is_none() && !self.lens.restoring
     }
 
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
@@ -190,6 +193,7 @@ impl Miga {
     }
 
     pub fn go_home(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
         self.screen = Screen::Welcome;
         self.drives = system::drives();
         cx.notify();
@@ -206,6 +210,7 @@ impl Miga {
         }
         self.current = folder;
         self.menu = None;
+        self.dialog = None;
         self.screen = Screen::Map;
         cx.notify();
     }
@@ -250,10 +255,7 @@ impl Render for Miga {
                     return;
                 }
                 if this.dialog.is_some() {
-                    // Cancelar is the default button, so Enter cancels too.
-                    if matches!(key, "escape" | "enter") {
-                        this.close_dialog(cx);
-                    }
+                    this.dialog_key(&e.keystroke, window, cx);
                     return;
                 }
                 // Keys of a focused control are its own.
@@ -278,6 +280,14 @@ impl Render for Miga {
                         }
                     }
                     _ => {}
+                }
+            }))
+            // The mouse goes on to the map: a click leaves the keyboard there and not on the
+            // button it pressed. What the click opens takes the focus afterwards.
+            .capture_any_mouse_up(cx.listener(|this, _, window, _| {
+                let own = this.lens.focus.is_focused(window) || this.grip_focus.is_focused(window);
+                if this.screen == Screen::Map && this.dialog.is_none() && !own {
+                    window.focus(&this.focus);
                 }
             }))
             .size_full()

@@ -170,7 +170,7 @@ fn menu(this: &Miga, cx: &mut Cx) -> Option<gpui::AnyElement> {
     }
     let can = editable && state::can_recycle(map, id, &this.decisions);
     let recycle = item("menu-recycle", '\u{E74D}', "Mover a la Papelera", can);
-    list = list.child(if can { recycle.on_click(cx.listener(move |this, _, _, cx| this.request_recycle(id, cx))) } else { recycle });
+    list = list.child(if can { recycle.on_click(cx.listener(move |this, _, window, cx| this.request_recycle(id, window, cx))) } else { recycle });
     // A full-size layer behind the menu closes it on any click outside.
     Some(
         div()

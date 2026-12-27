@@ -26,7 +26,7 @@ impl Miga {
             ("tab", Screen::Map) if self.dialog.is_none() && self.viewer.is_none() => {
                 if key.modifiers.shift { window.focus_prev() } else { window.focus_next() }
             }
-            (key, Screen::Map) if self.dialog.is_none() && self.viewer.is_none() && self.map_keys(window) => self.map_key(key, cx),
+            (key, Screen::Map) if self.dialog.is_none() && self.viewer.is_none() && self.map_keys(window) => self.map_key(key, window, cx),
             _ => {}
         }
     }
@@ -36,14 +36,14 @@ impl Miga {
         self.focus.is_focused(window) || self.grip_focus.is_focused(window)
     }
 
-    fn map_key(&mut self, key: &str, cx: &mut Cx) {
+    fn map_key(&mut self, key: &str, window: &mut gpui::Window, cx: &mut Cx) {
         match (key, self.selected) {
             ("left", _) => self.select_next(Way::Left, cx),
             ("right", _) => self.select_next(Way::Right, cx),
             ("up", _) => self.select_next(Way::Up, cx),
             ("down", _) => self.select_next(Way::Down, cx),
             ("space", Some(id)) if Some(id) != self.current => self.confirm(id, cx),
-            ("delete", Some(id)) if Some(id) != self.current => self.request_recycle(id, cx),
+            ("delete", Some(id)) if Some(id) != self.current => self.request_recycle(id, window, cx),
             _ => {}
         }
     }

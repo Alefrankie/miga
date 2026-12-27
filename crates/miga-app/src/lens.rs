@@ -12,7 +12,7 @@ use crate::{
     theme::Palette,
 };
 use gpui::{
-    App, Bounds, ClickEvent, ElementInputHandler, EntityInputHandler, FocusHandle, Hsla, IntoElement, KeyDownEvent, Pixels, SharedString, Size, UTF16Selection, Window, canvas, div,
+    App, Bounds, ElementInputHandler, EntityInputHandler, FocusHandle, Hsla, IntoElement, KeyDownEvent, Pixels, SharedString, Size, UTF16Selection, Window, canvas, div,
     prelude::*, px,
 };
 use miga_model::{Map, NodeId};
@@ -315,13 +315,7 @@ pub fn bar(this: &Miga, window: &Window, cx: &mut Cx) -> gpui::AnyElement {
             .when(!on, |d| d.hover(|s| s.bg(c.hover)))
             .tab_index(0)
             .focus(|s| s.border_color(c.accent))
-            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                this.set_lens(kind, cx);
-                // The mouse goes on to the map; the keyboard may want the next one.
-                if !matches!(e, ClickEvent::Keyboard(_)) {
-                    window.focus(&this.focus);
-                }
-            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.set_lens(kind, cx)))
             .child(label)
     });
     let (focus, view) = (this.lens.focus.clone(), cx.entity());
@@ -568,8 +562,6 @@ fn notice(this: &Miga, cx: &mut Cx) -> Rows {
         .child(crate::tooltip::lines(say(what, c).flex_1().min_w_0(), 1))
         .child(
             crate::inspector::button("undo", "Deshacer", false, c)
-                .tab_index(0)
-                .focus(|s| s.border_color(c.accent))
                 .when(!ready, |d| d.opacity(0.5))
                 .on_click(cx.listener(move |this, _, _, cx| this.undo_last(count, cx))),
         )
@@ -581,6 +573,10 @@ fn notice(this: &Miga, cx: &mut Cx) -> Rows {
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
+                .border_2()
+                .border_color(gpui::transparent_black())
+                .tab_index(0)
+                .focus(|s| s.border_color(c.accent))
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
                 .tooltip(crate::tooltip::text("Cerrar el aviso", c))
@@ -606,8 +602,6 @@ fn moved(this: &Miga, cx: &mut Cx) -> Rows {
             Some(true) => {
                 let one = m.clone();
                 crate::inspector::button(("back", i), "Devolver", false, c)
-                    .tab_index(0)
-                    .focus(|s| s.border_color(c.accent))
                     .when(!ready, |d| d.opacity(0.5))
                     .on_click(cx.listener(move |this, _, _, cx| this.put_back(vec![one.clone()], cx)))
                     .into_any_element()
