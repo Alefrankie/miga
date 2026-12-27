@@ -7,12 +7,38 @@ use crate::{
     store::{self, Moved},
 };
 use chrono::{Local, TimeDelta};
-use miga_model::rules::same;
-use std::{collections::HashSet, path::Path};
+use miga_model::rules::{fold, same};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use trash::{TrashItem, os_limited};
 
-/// How many are remembered.
-const LIMIT: usize = 200;
+/// How many are remembered. A move larger than this is remembered whole.
+const LIMIT: usize = 5000;
+
+/// What is remembered after moving `new`, latest first.
+fn remembered(mut new: Vec<Moved>, old: Vec<Moved>) -> Vec<Moved> {
+    let room = LIMIT.saturating_sub(new.len());
+    new.extend(old.into_iter().take(room));
+    new
+}
+
+/// The bin by original path, since comparing thousands with thousands takes seconds.
+type Bin<'a> = HashMap<String, Vec<&'a TrashItem>>;
+
+fn by_path(items: &[TrashItem]) -> Bin<'_> {
+    let mut bin = Bin::new();
+    for i in items {
+        bin.entry(fold(&i.original_path().to_string_lossy())).or_default().push(i);
+    }
+    bin
+}
 
 /// `path` as Windows writes it, from its folder, since what it names has just left.
 fn real(path: &str) -> String {
@@ -24,14 +50,14 @@ fn real(path: &str) -> String {
 
 /// The item of the bin that is `moved`. The bin can hold several from the same path, and only
 /// the one that arrived when Miga moved it will do.
-fn pick<'a>(bin: &'a [TrashItem], moved: &Moved) -> Option<&'a TrashItem> {
+fn pick<'a>(bin: &Bin<'a>, moved: &Moved) -> Option<&'a TrashItem> {
     let apart = |i: &TrashItem| (i.time_deleted - moved.when.timestamp()).abs();
-    bin.iter()
-        .filter(|i| {
-            let path = i.original_path();
-            let path = path.to_string_lossy();
-            (same(&path, &moved.path) || same(&path, &moved.real)) && apart(i) <= TimeDelta::minutes(2).num_seconds()
-        })
+    [&moved.path, &moved.real]
+        .into_iter()
+        .filter_map(|p| bin.get(&fold(p)))
+        .flatten()
+        .copied()
+        .filter(|i| apart(i) <= TimeDelta::minutes(2).num_seconds())
         .min_by_key(|i| apart(i))
 }
 
@@ -41,14 +67,14 @@ pub fn ticket(m: &Moved) -> (String, i64) {
 }
 
 /// Puts `moved` back, or says why not. Never replaces what is there now.
-fn put_back(bin: &[TrashItem], moved: &Moved) -> Result<(), String> {
+fn put_back(bin: &Bin, moved: &Moved) -> Result<(), String> {
     let Some(item) = pick(bin, moved) else { return Err("Ya no está en la Papelera.".into()) };
     let path = Path::new(&moved.path);
     if path.symlink_metadata().is_ok() {
         return Err("Ya hay algo con ese nombre en su sitio.".into());
     }
     std::fs::create_dir_all(&item.original_parent).map_err(|_| "No se pudo volver a crear su carpeta.".to_string())?;
-    os_limited::restore_all([item.clone()]).map_err(|_| "Windows no pudo devolverlo a su sitio.".to_string())?;
+    os_limited::restore_all([(*item).clone()]).map_err(|_| "Windows no pudo devolverlo a su sitio.".to_string())?;
     if path.symlink_metadata().is_err() {
         return Err("Windows no lo devolvió a su sitio.".into());
     }
@@ -70,10 +96,9 @@ impl Miga {
             let path = map.path(id);
             Moved { real: real(&path), path, bytes: map.nodes[id].bytes, when: now - TimeDelta::from_std(at.elapsed()).unwrap_or_default() }
         });
-        let mut all: Vec<Moved> = moved.collect();
-        self.lens.just_moved = all.len().min(LIMIT);
-        all.extend(std::mem::take(&mut self.lens.moved));
-        all.truncate(LIMIT);
+        let moved: Vec<Moved> = moved.collect();
+        self.lens.just_moved = moved.len();
+        let all = remembered(moved, std::mem::take(&mut self.lens.moved));
         store::save_moved(&all);
         self.lens.moved = all;
     }
@@ -82,7 +107,8 @@ impl Miga {
     pub fn check_bin(&mut self, cx: &mut Cx) {
         let moved = self.lens.moved.clone();
         let work = cx.background_executor().spawn(alone(move || {
-            let bin = os_limited::list().ok()?;
+            let items = os_limited::list().ok()?;
+            let bin = by_path(&items);
             Some(moved.iter().filter(|m| pick(&bin, m).is_some()).map(ticket).collect::<HashSet<_>>())
         }));
         cx.spawn(async move |this, cx| {
@@ -107,11 +133,38 @@ impl Miga {
         }
         self.lens.restoring = true;
         self.status = "Devolviendo a su sitio…".into();
+        let (total, count) = (wanted.len(), Arc::new(AtomicUsize::new(0)));
+        let counted = count.clone();
         let work = cx.background_executor().spawn(alone(move || {
-            let bin = os_limited::list().unwrap_or_default();
+            let items = os_limited::list().unwrap_or_default();
+            let bin = by_path(&items);
             // Latest first: a folder moved after something inside it has to be there again.
-            wanted.into_iter().map(|m| (put_back(&bin, &m), m)).collect::<Vec<_>>()
+            let one = |m| {
+                let result = put_back(&bin, &m);
+                counted.fetch_add(1, Ordering::Relaxed);
+                (result, m)
+            };
+            wanted.into_iter().map(one).collect::<Vec<_>>()
         }));
+        // Windows takes a while with each one, so a large move says how far it is.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                let running = this.update(cx, |this, cx| {
+                    let n = count.load(Ordering::Relaxed);
+                    let running = this.lens.restoring && n < total;
+                    if running && n > 0 {
+                        this.status = format!("Devolviendo a su sitio: {} de {}", format::count(n as u64), format::count(total as u64)).into();
+                        cx.notify();
+                    }
+                    running
+                });
+                if !running.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let done = work.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| this.put_back_finished(done, cx));
@@ -130,7 +183,8 @@ impl Miga {
             (n, None) => format!("{} a su sitio", format::plural(n as u64, "elemento devuelto", "elementos devueltos")),
             (n, Some(why)) => format!("{} a su sitio, {} no. {why}", format::plural(n as u64, "elemento devuelto", "elementos devueltos"), done.len() - n),
         };
-        self.lens.moved.retain(|m| !back.iter().any(|b| b.path == m.path && b.when == m.when));
+        let gone: HashSet<_> = back.iter().map(|m| (&m.path, m.when)).collect();
+        self.lens.moved.retain(|m| !gone.contains(&(&m.path, m.when)));
         store::save_moved(&self.lens.moved);
         self.check_bin(cx);
         let root = self.map.as_ref().map(|m| m.root.clone()).filter(|root| {
@@ -160,8 +214,19 @@ mod tests {
         let moved = Moved { path: "C:\\R\\A.txt".into(), real: String::new(), bytes: 1, when: Local::now() };
         let at = moved.when.timestamp();
         let bin = [item("de otro día", at - 90_000), item("suyo", at - 1), item("de después", at + 600)];
-        assert_eq!(pick(&bin, &moved).unwrap().id, "suyo");
-        assert!(pick(&bin[..1], &moved).is_none());
+        assert_eq!(pick(&by_path(&bin), &moved).unwrap().id, "suyo");
+        assert!(pick(&by_path(&bin[..1]), &moved).is_none());
+    }
+
+    #[test]
+    fn a_large_move_is_remembered_whole() {
+        let some = |n: usize, day: i64| -> Vec<Moved> {
+            (0..n).map(|i| Moved { path: format!("C:\\r\\{i}"), real: String::new(), bytes: 1, when: Local::now() - TimeDelta::days(day) }).collect()
+        };
+        assert_eq!(remembered(some(LIMIT + 60, 0), some(9, 1)).len(), LIMIT + 60, "or undoing would leave some in the bin");
+        let all = remembered(some(260, 0), some(LIMIT, 1));
+        assert_eq!(all.len(), LIMIT);
+        assert!(all[259].when > all[260].when, "the oldest are the ones forgotten");
     }
 
     /// Uses the real Recycle Bin, which it leaves as it was.
@@ -177,7 +242,8 @@ mod tests {
         }
         let path = file.to_string_lossy().into_owned();
         let moved = Moved { real: real(&path), path, bytes: 4, when: Local::now() };
-        let bin = os_limited::list().unwrap();
+        let items = os_limited::list().unwrap();
+        let bin = by_path(&items);
         std::fs::write(&file, "otro").unwrap();
         assert_eq!(put_back(&bin, &moved), Err("Ya hay algo con ese nombre en su sitio.".into()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "otro");

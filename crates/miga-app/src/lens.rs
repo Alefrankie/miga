@@ -12,8 +12,8 @@ use crate::{
     theme::Palette,
 };
 use gpui::{
-    App, Bounds, ElementInputHandler, EntityInputHandler, FocusHandle, Hsla, IntoElement, KeyDownEvent, Pixels, SharedString, Size, UTF16Selection, Window, canvas, div,
-    prelude::*, px,
+    App, Bounds, ElementInputHandler, EntityInputHandler, FocusHandle, Hsla, IntoElement, KeyDownEvent, Pixels, ScrollStrategy, SharedString, Size, UTF16Selection,
+    UniformListScrollHandle, Window, canvas, div, prelude::*, px, uniform_list,
 };
 use miga_model::{Map, NodeId};
 use std::{cell::{Cell, RefCell}, collections::HashSet, ops::Range, rc::Rc, time::SystemTime};
@@ -62,6 +62,10 @@ pub struct View {
     /// Which of `moved` are still in the Recycle Bin, once known.
     pub in_bin: Option<HashSet<(String, i64)>>,
     pub restoring: bool,
+    /// The list of `moved`: its focus, the row the keyboard is on, and how far it is scrolled.
+    list: FocusHandle,
+    row: usize,
+    scroll: UniformListScrollHandle,
     /// Size of the strip, measured during paint.
     pub strip: Rc<Cell<Size<Pixels>>>,
 }
@@ -133,14 +137,22 @@ impl View {
             just_moved: 0,
             in_bin: None,
             restoring: false,
+            list: cx.focus_handle().tab_stop(true).tab_index(0),
+            row: 0,
+            scroll: UniformListScrollHandle::new(),
             strip: Rc::default(),
         }
     }
 
     /// Forgets what was worked out from a map that is going away.
     pub fn reset(&mut self) {
-        (self.found, self.plan, self.quiet) = (None, None, RefCell::default());
+        self.stale();
         self.query.clear();
+    }
+
+    /// The same, when the map is replaced by a newer one of the same folder.
+    pub fn stale(&mut self) {
+        (self.found, self.plan, self.quiet) = (None, None, RefCell::default());
     }
 
     fn searching(&self) -> Option<&Found> {
@@ -595,37 +607,80 @@ fn moved(this: &Miga, cx: &mut Cx) -> Rows {
     if this.lens.moved.is_empty() {
         return (row().child(say("Aquí verás lo que muevas a la Papelera, y podrás devolverlo a su sitio.", c)), None);
     }
-    let now = chrono::Local::now();
-    let ready = this.editable() && !this.lens.restoring;
-    let rows = this.lens.moved.iter().enumerate().map(|(i, m)| {
-        let there = this.lens.in_bin.as_ref().map(|b| b.contains(&crate::undo::ticket(m)));
-        let end = match there {
-            Some(true) => {
-                let one = m.clone();
-                crate::inspector::button(("back", i), "Devolver", false, c)
-                    .when(!ready, |d| d.opacity(0.5))
-                    .on_click(cx.listener(move |this, _, _, cx| this.put_back(vec![one.clone()], cx)))
-                    .into_any_element()
-            }
-            Some(false) => say("Ya no está en la Papelera", c).into_any_element(),
-            None => say("Comprobando…", c).into_any_element(),
-        };
-        let name = miga_model::rules::name(&m.path).to_string();
-        div()
-            .id(("moved", i))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .py(px(4.))
-            .min_h(px(44.))
-            .tooltip(crate::tooltip::text(m.path.clone(), c))
-            .child(crate::tooltip::lines(div().flex_1().min_w_0(), 1).child(name))
-            .child(say(format::when(m.when, now), c).text_size(px(12.)))
-            .child(strong(format::size(m.bytes), 13.).min_w(px(80.)).text_right())
-            .child(div().min_w(px(160.)).flex().justify_end().child(end))
-    });
+    // Only the rows in view are built: one move can take thousands.
+    let count = this.lens.moved.len();
+    let rows = uniform_list("moved-rows", count, cx.processor(|this: &mut Miga, range: Range<usize>, window, cx| {
+        let on = this.lens.list.is_focused(window).then_some(this.lens.row);
+        range.map(|i| moved_row(this, i, on == Some(i), cx)).collect()
+    }))
+    .track_scroll(this.lens.scroll.clone())
+    .h(px(ROW * count.min(5) as f32));
+    let list = div().id("moved-list").track_focus(&this.lens.list).on_key_down(cx.listener(Miga::moved_key)).child(rows);
     let title = row().child(strong("Lo que moviste a la Papelera", 14.)).child(say("Mientras siga allí, puedes devolverlo a su sitio.", c));
-    (title, Some(div().id("moved-list").max_h(px(230.)).overflow_y_scroll().flex().flex_col().children(rows).into_any_element()))
+    (title, Some(list.into_any_element()))
+}
+
+/// Height of a row of what was moved.
+const ROW: f32 = 46.;
+
+fn moved_row(this: &Miga, i: usize, on: bool, cx: &mut Cx) -> gpui::AnyElement {
+    let c = this.colors;
+    let m = &this.lens.moved[i];
+    let there = this.lens.in_bin.as_ref().map(|b| b.contains(&crate::undo::ticket(m)));
+    let ready = this.editable() && !this.lens.restoring;
+    let end = match there {
+        Some(true) => {
+            let one = m.clone();
+            // The keyboard reaches it through the list.
+            crate::inspector::button(("back", i), "Devolver", false, c)
+                .tab_stop(false)
+                .when(!ready, |d| d.opacity(0.5))
+                .on_click(cx.listener(move |this, _, _, cx| this.put_back(vec![one.clone()], cx)))
+                .into_any_element()
+        }
+        Some(false) => say("Ya no está en la Papelera", c).into_any_element(),
+        None => say("Comprobando…", c).into_any_element(),
+    };
+    div()
+        .id(("moved", i))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(6.))
+        .h(px(ROW))
+        .w_full()
+        .rounded(px(8.))
+        .border_2()
+        .border_color(if on { c.accent } else { gpui::transparent_black() })
+        .tooltip(crate::tooltip::text(m.path.clone(), c))
+        .child(crate::tooltip::lines(div().flex_1().min_w_0(), 1).child(miga_model::rules::name(&m.path).to_string()))
+        .child(say(format::when(m.when, chrono::Local::now()), c).text_size(px(12.)))
+        .child(strong(format::size(m.bytes), 13.).min_w(px(80.)).text_right())
+        .child(div().min_w(px(160.)).flex().justify_end().child(end))
+        .into_any_element()
+}
+
+impl Miga {
+    /// Up and Down choose a row of what was moved, and Enter or Space put it back.
+    fn moved_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Cx) {
+        let last = self.lens.moved.len().saturating_sub(1);
+        let row = self.lens.row.min(last);
+        self.lens.row = match e.keystroke.key.as_str() {
+            "up" => row.saturating_sub(1),
+            "down" => (row + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            "enter" | "space" => {
+                let one = self.lens.moved.get(row).filter(|m| self.lens.in_bin.as_ref().is_some_and(|b| b.contains(&crate::undo::ticket(m)))).cloned();
+                self.put_back(one.into_iter().collect(), cx);
+                row
+            }
+            _ => return,
+        };
+        self.lens.scroll.scroll_to_item(self.lens.row, ScrollStrategy::Center);
+        cx.stop_propagation();
+        cx.notify();
+    }
 }
 
 #[cfg(test)]
